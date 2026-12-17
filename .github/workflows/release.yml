@@ -61,6 +61,6 @@ jobs:
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           tagName: ${{ github.ref_name }}
-          releaseName: desktrans ${{ github.ref_name }}
+          releaseName: Desktrans ${{ github.ref_name }}
           # 업데이트용 파일과 서명은 배포 빌드에서만 만든다(tauri.release.conf.json).
           args: --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json

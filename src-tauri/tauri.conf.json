@@ -63,9 +63,9 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEQ4MTFBNkM0NDU2OUUzMEQKUldRTjQybEZ4S1lSMkFyMFBIVU0xSDNoL0p4bml3T1VJdVpvbElIVVBKVFBFY1JGTlJoNGliWE0K",
       "endpoints": [
-        "https://github.com/OWNER/REPO/releases/latest/download/latest.json"
+        "https://github.com/ppeeou/desktrans/releases/latest/download/latest.json"
       ]
     }
   }

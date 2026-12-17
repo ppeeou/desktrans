@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024">
+  <!-- desktrans 앱 아이콘. 말풍선 두 개는 들린 말(위)과 그 번역(아래)을 뜻한다.
+       이 파일을 고친 뒤 `pnpm tauri icon src-tauri/icons/icon.svg`를 실행하면
+       모든 크기의 아이콘이 다시 만들어진다. -->
+  <defs>
+    <linearGradient id="background" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#7c3ee0"/>
+      <stop offset="1" stop-color="#a916b6"/>
+    </linearGradient>
+  </defs>
+
+  <!-- macOS 아이콘 규격: 1024 캔버스 안의 824 크기 둥근 사각형 -->
+  <rect x="100" y="100" width="824" height="824" rx="186" fill="url(#background)"/>
+
+  <!-- 들린 말: 흰 말풍선과 글줄 -->
+  <path fill="#ffffff" d="M262 250h330a62 62 0 0 1 62 62v170a62 62 0 0 1-62 62H420l-92 84v-84h-66a62 62 0 0 1-62-62V312a62 62 0 0 1 62-62z"/>
+  <rect x="268" y="330" width="318" height="34" rx="17" fill="#44165a" opacity="0.85"/>
+  <rect x="268" y="410" width="220" height="34" rx="17" fill="#44165a" opacity="0.55"/>
+
+  <!-- 번역: 강조색 말풍선과 글줄 -->
+  <path fill="#9ef04c" d="M432 500h330a62 62 0 0 1 62 62v170a62 62 0 0 1-62 62h-66v84l-92-84H432a62 62 0 0 1-62-62V562a62 62 0 0 1 62-62z"/>
+  <rect x="438" y="580" width="318" height="34" rx="17" fill="#ffffff" opacity="0.95"/>
+  <rect x="438" y="660" width="240" height="34" rx="17" fill="#ffffff" opacity="0.75"/>
+</svg>

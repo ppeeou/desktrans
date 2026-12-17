@@ -151,19 +151,11 @@ src/                  화면 (React)
 
 ## 배포
 
-### 처음 한 번
+### 준비되어 있는 것
 
-1. GitHub에 **public** 저장소를 만들고 코드를 올립니다. (앱이 로그인 없이 Releases를 읽어야 하므로 public이어야 합니다.)
-2. 업데이트 파일에 서명할 키를 만듭니다. **개인키를 잃어버리면 이미 설치된 앱에 업데이트를 보낼 수 없으니 잘 보관하세요.**
-   ```sh
-   pnpm tauri signer generate -w ~/.tauri/desktrans.key
-   ```
-3. [src-tauri/tauri.conf.json](src-tauri/tauri.conf.json)의 `plugins.updater`를 채웁니다.
-   - `pubkey`: 방금 만들어진 `~/.tauri/desktrans.key.pub` 파일의 내용
-   - `endpoints`: `OWNER/REPO`를 실제 저장소 이름으로
-4. 저장소의 **Settings → Secrets and variables → Actions**에 secret을 등록합니다.
-   - `TAURI_SIGNING_PRIVATE_KEY`: `~/.tauri/desktrans.key` 파일의 내용
-   - `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`: 키를 만들 때 정한 암호
+- 업데이트 파일에 서명하는 개인키는 저장소 secret `TAURI_SIGNING_PRIVATE_KEY`에 등록되어 있고, 짝이 되는 공개키는 [src-tauri/tauri.conf.json](src-tauri/tauri.conf.json)의 `plugins.updater.pubkey`에 들어 있습니다.
+- 개인키 원본은 관리자의 PC에만 있습니다. **이 키를 잃어버리면 이미 설치된 앱에 업데이트를 보낼 수 없습니다.** 키를 새로 만들면 공개키도 바뀌므로, 예전 버전을 쓰는 사람은 새 버전을 직접 받아 설치해야 합니다.
+- 키를 새로 만들어야 한다면: `pnpm tauri signer generate -w <파일>`로 만든 뒤 secret과 `pubkey`를 함께 바꿉니다.
 
 ### 새 버전 내기
 

@@ -1,0 +1,41 @@
+.summary {
+  box-sizing: border-box;
+  min-height: 100vh;
+  padding: 20px;
+  background: Canvas;
+  color: CanvasText;
+
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.summary h1 {
+  margin: 0;
+  font-size: 1.4em;
+}
+
+.summary__location {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.summary__location span {
+  flex: 1;
+  overflow-wrap: anywhere;
+  opacity: 0.75;
+}
+
+.summary__text {
+  margin: 0;
+  font-family: inherit;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.summary [role="alert"] {
+  margin: 0;
+  color: #d33;
+}

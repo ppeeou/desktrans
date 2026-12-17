@@ -1,0 +1,11 @@
+[package]
+name = "desktrans-core"
+version = "0.1.0"
+description = "desktrans의 순수 로직. 하드웨어·네트워크·Tauri에 의존하지 않는다."
+edition.workspace = true
+
+[dependencies]
+chrono = { version = "0.4.46", default-features = false, features = ["std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"

@@ -1,0 +1,8 @@
+# 문서는 사람이 쓴 그대로 둔다.
+*.md
+
+dist
+target
+pnpm-lock.yaml
+src-tauri/gen
+src-tauri/icons

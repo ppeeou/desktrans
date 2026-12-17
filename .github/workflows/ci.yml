@@ -1,0 +1,40 @@
+# 푸시·PR마다 Mac과 Windows에서 포맷, 린트, 테스트를 확인한다.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  # 릴리스 워크플로가 설치 파일을 만들기 전에 이 검사를 불러 쓴다.
+  workflow_call:
+
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # mise.toml에 적힌 버전의 Node, pnpm, Rust, cmake를 설치한다.
+      - uses: jdx/mise-action@v2
+      - uses: Swatinem/rust-cache@v2
+
+      - run: pnpm install --frozen-lockfile
+
+      - name: 프런트엔드 린트
+        run: pnpm lint
+      - name: 프런트엔드 테스트
+        run: pnpm test
+      # Tauri는 컴파일할 때 dist 폴더가 있어야 하므로 Rust 검사보다 먼저 빌드한다.
+      - name: 프런트엔드 빌드
+        run: pnpm build
+
+      - name: Rust 포맷
+        run: cargo fmt --all --check
+      - name: Rust 린트
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Rust 테스트
+        run: cargo test --workspace

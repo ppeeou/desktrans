@@ -1,0 +1,66 @@
+# `v0.2.0` 같은 태그를 푸시하면 Mac과 Windows용 설치 파일을 만들어 GitHub Release에 올린다.
+# 앱은 여기서 함께 올라가는 latest.json을 보고 새 버전을 알아차린다.
+#
+# 필요한 저장소 secret (README의 "배포" 참고):
+#   TAURI_SIGNING_PRIVATE_KEY           업데이트 파일에 서명하는 개인키
+#   TAURI_SIGNING_PRIVATE_KEY_PASSWORD  그 키의 암호 (암호 없이 만들었으면 비워 둔다)
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  # Release를 만들고 파일을 올리는 데 필요하다.
+  contents: write
+
+jobs:
+  # 테스트가 통과해야만 설치 파일을 만든다.
+  test:
+    uses: ./.github/workflows/ci.yml
+
+  build:
+    needs: test
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: macos-latest
+            target: aarch64-apple-darwin # Apple Silicon Mac
+          - os: macos-latest
+            target: x86_64-apple-darwin # Intel Mac
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # 앱 버전은 src-tauri/Cargo.toml에 적힌 것이 쓰인다. 태그와 다르면 업데이트가 꼬인다.
+      - name: 태그와 앱 버전이 같은지 확인
+        shell: bash
+        run: |
+          version=$(grep -m1 '^version' src-tauri/Cargo.toml | sed 's/.*"\(.*\)".*/\1/')
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "태그($GITHUB_REF_NAME)와 src-tauri/Cargo.toml의 버전(v$version)이 다릅니다."
+            exit 1
+          fi
+
+      # mise.toml에 적힌 버전의 Node, pnpm, Rust, cmake를 설치한다.
+      - uses: jdx/mise-action@v2
+      - run: rustup target add ${{ matrix.target }}
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.target }}
+
+      - run: pnpm install --frozen-lockfile
+
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: desktrans ${{ github.ref_name }}
+          # 업데이트용 파일과 서명은 배포 빌드에서만 만든다(tauri.release.conf.json).
+          args: --target ${{ matrix.target }} --config src-tauri/tauri.release.conf.json

@@ -1,0 +1,14 @@
+[workspace]
+members = ["crates/core", "src-tauri"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+
+# 배포 빌드 크기 최적화: https://tauri.app/concept/size/#cargo-configuration
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

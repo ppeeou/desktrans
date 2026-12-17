@@ -1,0 +1,17 @@
+:root {
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    "Malgun Gothic",
+    sans-serif;
+  font-size: 15px;
+  color-scheme: light dark;
+}
+
+/* 자막 창이 투명해야 하므로 페이지 배경은 비워 둔다. 설정 창은 자체 배경을 칠한다. */
+html,
+body {
+  margin: 0;
+  background: transparent;
+}

@@ -1,0 +1,15 @@
+# 빌드 결과물
+node_modules
+dist
+/target/
+
+# Tauri가 생성하는 스키마 파일
+/src-tauri/gen/schemas
+
+# 로그, OS·에디터 파일
+*.log
+*.local
+.DS_Store
+.idea
+.vscode/*
+!.vscode/extensions.json

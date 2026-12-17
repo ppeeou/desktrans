@@ -1,7 +1,9 @@
 //! 번역 켜기/끄기의 전체 절차를 실제 부품(모델 파일, Whisper, 오디오 장치, 디스크, 화면)에 연결한다.
 //!
-//! - 켜기: 모델 파일 확인(없으면 내려받기) → 모델 읽기 → 회의 시작(캡처, 받아쓰기, 번역, 기록).
-//! - 끄기: 회의 마무리(남은 소리 처리, 요약, 폴더 이름 정하기) → 결과를 요약 창에 보여주기.
+//! - 켜기: 자막 창 띄우기 → 모델 파일 확인(없으면 내려받기) → 모델 읽기 → 회의 시작(캡처,
+//!   받아쓰기, 번역, 기록).
+//! - 끄기: 회의 마무리(남은 소리 처리, 요약, 폴더 이름 정하기) → 자막 창 숨기기 → 결과를 요약
+//!   창에 보여주기.
 //!
 //! 단계가 바뀔 때마다, 그리고 발화가 받아써지거나 번역될 때마다 화면에 이벤트를 보낸다.
 //!
@@ -16,9 +18,10 @@ use std::time::Duration;
 use desktrans_core::audio::AudioOrigin;
 use desktrans_core::interpreter::InterpreterEvent;
 use desktrans_core::meeting::{LiveMeeting, MeetingOutcome, MeetingParts};
-use desktrans_core::pipeline::{TranscriptionEvent, TranscriptionOptions};
+use desktrans_core::pipeline::{TranscriptionEvent, TranscriptionOptions, Utterance};
 use desktrans_core::settings::{LlmProvider, Settings};
 use desktrans_core::speech_detector::EnergySpeechDetector;
+use desktrans_core::summarize::SummaryOptions;
 use desktrans_core::translate::TranslationEvent;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
@@ -31,18 +34,28 @@ use crate::adapters::whisper_model::{self, MODEL_BASE_URL};
 use crate::app_state::AppState;
 use crate::launch_options::LaunchOptions;
 use crate::listening_switch::ListeningSwitch;
-use crate::windows;
+use crate::{tray, windows};
 
 /// 화면에 보내는 이벤트 이름. 프런트엔드의 `lib/ipc.ts`와 맞춘다.
 const STATUS_EVENT: &str = "listening-status";
 const UTTERANCE_EVENT: &str = "utterance";
+const INTERIM_EVENT: &str = "interim";
+const UTTERANCES_MERGED_EVENT: &str = "utterances-merged";
 const TRANSCRIPTION_FAILED_EVENT: &str = "transcription-failed";
 const TRANSLATION_EVENT: &str = "translation";
 const TRANSLATION_FAILED_EVENT: &str = "translation-failed";
 const MEETING_FINISHED_EVENT: &str = "meeting-finished";
+const START_FAILED_EVENT: &str = "listening-failed";
+
+/// 말하는 도중에 이 간격으로 다시 받아써서 자막을 앞당긴다.
+const INTERIM_TRANSCRIPT_EVERY: Duration = Duration::from_secs(1);
 
 /// 회의록 저장 폴더를 정하지 않았을 때, 문서 폴더 아래에 만드는 폴더의 이름.
 const DEFAULT_OUTPUT_FOLDER: &str = "desktrans";
+
+/// 받아쓴 낱말이 이보다 적으면 요약하지 않는다(대략 20초 분량의 말).
+/// 내용이 거의 없는 기록을 받으면 모델이 없는 회의를 지어내기 때문이다.
+const MIN_WORDS_TO_SUMMARIZE: usize = 40;
 
 /// 로컬 모델이 한 번에 읽을 수 있다고 보는 회의록 분량(글자 수).
 /// 이보다 긴 회의록은 구간으로 나눠 요약한다. Claude는 한 번에 읽으므로 나누지 않는다.
@@ -118,11 +131,16 @@ pub async fn turn_on(app: AppHandle) -> Result<(), String> {
     if !app.state::<MeetingSwitch>().begin_turning_on() {
         return Ok(());
     }
+    // 준비 과정과 자막이 보이도록 자막 창부터 띄운다.
+    show_overlay(&app);
     let meeting = match prepare_and_start(&app).await {
         Ok(meeting) => meeting,
         Err(message) => {
             app.state::<MeetingSwitch>().failed_to_turn_on();
             announce(&app, ListeningStatus::Off);
+            // 트레이 메뉴에서 시작했을 때도 이유가 보이도록 자막 창에 알린다.
+            // 자막 창은 숨기지 않는다. 거기서 이유를 읽고 다시 시도할 수 있다.
+            let _ = app.emit(START_FAILED_EVENT, message.clone());
             return Err(message);
         }
     };
@@ -132,6 +150,7 @@ pub async fn turn_on(app: AppHandle) -> Result<(), String> {
         Err(meeting) => {
             finish(&app, meeting).await;
             announce(&app, ListeningStatus::Off);
+            hide_overlay(&app);
         }
     }
     Ok(())
@@ -143,12 +162,26 @@ pub async fn turn_off(app: AppHandle) {
         // 켜는 중이었다면 방금 취소됐다. 끄는 중이었다면 이미 진행 중인 마무리가 알릴 것이다.
         if app.state::<MeetingSwitch>().is_off() {
             announce(&app, ListeningStatus::Off);
+            hide_overlay(&app);
         }
         return;
     };
     finish(&app, meeting).await;
     app.state::<MeetingSwitch>().turned_off();
     announce(&app, ListeningStatus::Off);
+    hide_overlay(&app);
+}
+
+fn show_overlay(app: &AppHandle) {
+    if let Err(error) = windows::show_without_focus(app, windows::OVERLAY_WINDOW) {
+        eprintln!("자막 창을 열 수 없습니다: {error}");
+    }
+}
+
+fn hide_overlay(app: &AppHandle) {
+    if let Err(error) = windows::hide(app, windows::OVERLAY_WINDOW) {
+        eprintln!("자막 창을 숨길 수 없습니다: {error}");
+    }
 }
 
 /// 켜져 있으면 끄고, 꺼져 있으면 켠다. 트레이 메뉴처럼 결과를 기다리지 않는 곳에서 쓴다.
@@ -230,6 +263,7 @@ async fn prepare_and_start(app: &AppHandle) -> Result<OngoingMeeting, String> {
         transcriber: Box::new(transcriber),
         transcription_options: TranscriptionOptions {
             skip_microphone_echo: settings.audio.skip_microphone_echo,
+            interim_every: Some(INTERIM_TRANSCRIPT_EVERY),
         },
         translator: adapters::llm_for(&settings.translation, &settings.ollama_url),
         store: Arc::new(FsMeetingStore::new(output_root.clone())),
@@ -250,9 +284,12 @@ async fn finish(app: &AppHandle, meeting: OngoingMeeting) {
     // 남은 소리를 받아쓰고 요약을 쓰는 데 시간이 걸리므로 화면이 멈추지 않게 별도 스레드에서 한다.
     let outcome = tauri::async_runtime::spawn_blocking(move || {
         let summarizer = adapters::llm_for(&settings.summary, &settings.ollama_url);
-        let max_section_chars =
-            (settings.summary.provider == LlmProvider::Ollama).then_some(LOCAL_MODEL_SECTION_CHARS);
-        live.finish(summarizer.as_ref(), max_section_chars)
+        let summary_options = SummaryOptions {
+            max_section_chars: (settings.summary.provider == LlmProvider::Ollama)
+                .then_some(LOCAL_MODEL_SECTION_CHARS),
+            min_words: MIN_WORDS_TO_SUMMARIZE,
+        };
+        live.finish(summarizer.as_ref(), summary_options)
     })
     .await;
 
@@ -289,9 +326,10 @@ fn model_folder(app: &AppHandle) -> Result<PathBuf, String> {
     Ok(app_data.join("models"))
 }
 
-/// 상태가 바뀌었음을 기억하고 모든 창에 알린다.
+/// 상태가 바뀌었음을 기억하고, 트레이 아이콘과 모든 창에 알린다.
 fn announce(app: &AppHandle, status: ListeningStatus) {
     *lock(&app.state::<Remembered>().status) = status.clone();
+    tray::reflect(app, &status);
     // 받을 창이 없으면 보낼 곳이 없을 뿐이다. 상태는 위에서 기억해 두었다.
     let _ = app.emit(STATUS_EVENT, status);
 }
@@ -302,9 +340,36 @@ struct HeardUtterance {
     id: u64,
     origin: AudioOrigin,
     text: String,
-    /// ISO 639-1 코드("en", "ko" 등).
-    language: String,
+    /// ISO 639-1 코드. "en" 또는 "ko".
+    language: &'static str,
     started_after_ms: u64,
+}
+
+impl From<Utterance> for HeardUtterance {
+    fn from(utterance: Utterance) -> Self {
+        Self {
+            id: utterance.id,
+            origin: utterance.origin,
+            language: utterance.language.code(),
+            text: utterance.text,
+            started_after_ms: utterance.started_after.as_millis() as u64,
+        }
+    }
+}
+
+/// 문장이 끝나서, 앞서 보낸 절들을 한 문장으로 바꾸라는 알림.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct MergedUtterances {
+    replaced_ids: Vec<u64>,
+    sentence: HeardUtterance,
+}
+
+/// 말하는 중이라 아직 바뀔 수 있는 글. 빈 글이면 그런 글이 지금은 없다는 뜻이다.
+#[derive(Clone, Serialize)]
+struct InterimText {
+    origin: AudioOrigin,
+    text: String,
 }
 
 #[derive(Clone, Serialize)]
@@ -334,16 +399,22 @@ struct TranslationFailure {
 fn show(app: &AppHandle, event: InterpreterEvent) {
     // 받을 창이 없으면 보낼 곳이 없을 뿐이므로 실패는 무시한다.
     let _ = match event {
-        InterpreterEvent::Transcription(TranscriptionEvent::Heard(utterance)) => app.emit(
-            UTTERANCE_EVENT,
-            HeardUtterance {
-                id: utterance.id,
-                origin: utterance.origin,
-                language: utterance.language.code().to_string(),
-                text: utterance.text,
-                started_after_ms: utterance.started_after.as_millis() as u64,
+        InterpreterEvent::Transcription(TranscriptionEvent::Heard(utterance)) => {
+            app.emit(UTTERANCE_EVENT, HeardUtterance::from(utterance))
+        }
+        InterpreterEvent::Transcription(TranscriptionEvent::Merged {
+            replaced_ids,
+            sentence,
+        }) => app.emit(
+            UTTERANCES_MERGED_EVENT,
+            MergedUtterances {
+                replaced_ids,
+                sentence: HeardUtterance::from(sentence),
             },
         ),
+        InterpreterEvent::Transcription(TranscriptionEvent::Interim { origin, text }) => {
+            app.emit(INTERIM_EVENT, InterimText { origin, text })
+        }
         InterpreterEvent::Transcription(TranscriptionEvent::Failed { origin, error }) => app.emit(
             TRANSCRIPTION_FAILED_EVENT,
             TranscriptionFailure {

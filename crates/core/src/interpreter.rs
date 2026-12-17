@@ -5,6 +5,8 @@
 //!                         └─영어면─▶ [번역] ─번역─▶ on_event
 //! ```
 //!
+//! 절 단위로 나간 말이 한 문장으로 합쳐지면, 그 문장 전체를 다시 번역하게 한다.
+//!
 //! 받아쓰기와 번역은 각자의 스레드에서 돈다(`pipeline`, `translate` 참고).
 //! 여기서는 둘을 이어 주고, 끌 때 올바른 순서로 마무리하는 일만 한다.
 
@@ -49,10 +51,17 @@ impl LiveInterpreter {
         let translation_queue = translation.queue();
         let transcription =
             LiveTranscription::start(sources, new_detector, transcriber, options, move |event| {
-                if let TranscriptionEvent::Heard(utterance) = &event
-                    && needs_translation(utterance)
-                {
-                    translation_queue.translate(utterance);
+                match &event {
+                    TranscriptionEvent::Heard(utterance) if needs_translation(utterance) => {
+                        translation_queue.translate(utterance);
+                    }
+                    TranscriptionEvent::Merged {
+                        replaced_ids,
+                        sentence,
+                    } if needs_translation(sentence) => {
+                        translation_queue.retranslate_as_one(sentence, replaced_ids);
+                    }
+                    _ => {}
                 }
                 on_event(InterpreterEvent::Transcription(event));
             })?;
@@ -82,9 +91,10 @@ mod tests {
 
     const OPTIONS: TranscriptionOptions = TranscriptionOptions {
         skip_microphone_echo: false,
+        interim_every: None,
     };
 
-    /// 말 한마디씩이 들어 있는 소리. 마디 사이는 1초씩 쉰다.
+    /// 말 한마디씩이 들어 있는 소리. 마디 사이는 1.5초씩 쉰다.
     fn audio_with_utterances(count: usize) -> Box<dyn AudioSource> {
         let format = AudioFormat {
             sample_rate: 16_000,
@@ -99,7 +109,7 @@ mod tests {
                     },
                     AudioChunk {
                         format,
-                        samples: vec![0.0; 16_000],
+                        samples: vec![0.0; 24_000],
                     },
                 ]
             })

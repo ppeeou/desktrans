@@ -3,16 +3,18 @@
 // 받은 값을 그리기만 하는 컴포넌트다. 자막이 어디서 오는지, 창을 어떻게 옮기는지는
 // 모른다. 그 연결은 `OverlayWindow`가 한다.
 
-import type { ListeningStatus } from "../lib/ipc";
+import type { AudioOrigin, ListeningStatus } from "../lib/ipc";
 import type { OverlaySettings } from "../lib/settings";
-import type { Caption } from "../state/overlay";
+import type { Caption, Problem } from "../state/overlay";
 import "./overlay.css";
 
 interface OverlayProps {
   status: ListeningStatus;
   captions: Caption[];
+  /** 소스별로, 말하는 중이라 아직 바뀔 수 있는 글. */
+  interim: Partial<Record<AudioOrigin, string>>;
   /** 사용자에게 보여줄 문제. 없으면 `null`. */
-  error: string | null;
+  problem: Problem | null;
   appearance: OverlaySettings;
   /** 켜기/끄기 버튼을 누르면 호출된다. */
   onToggle: () => void;
@@ -23,7 +25,8 @@ interface OverlayProps {
 export function Overlay({
   status,
   captions,
-  error,
+  interim,
+  problem,
   appearance,
   onToggle,
   onDragStart,
@@ -31,6 +34,8 @@ export function Overlay({
   const isOff = status.kind === "off";
   // 회의록을 정리하는 동안에는 켤 수도 끌 수도 없다.
   const isFinishing = status.kind === "finishing";
+  const interimTexts = Object.entries(interim);
+  const hasNothingToShow = captions.length === 0 && interimTexts.length === 0;
 
   return (
     <div
@@ -55,12 +60,19 @@ export function Overlay({
       {captions.map((caption) => (
         <CaptionLines key={caption.id} caption={caption} />
       ))}
-      {(captions.length === 0 || isFinishing) && (
+      {interimTexts.map(([origin, text]) => (
+        // 아직 바뀔 수 있는 글은 흐리게 보여, 확정된 자막과 구별한다.
+        <p key={origin} className="overlay__interim">
+          {text}
+        </p>
+      ))}
+      {(hasNothingToShow || isFinishing) && (
         <p className="overlay__notice">{noticeFor(status)}</p>
       )}
-      {error !== null && (
+      {problem !== null && (
         <p className="overlay__error" role="alert">
-          {error}
+          {problem.about === "translation" ? "번역 안 됨: " : ""}
+          {problem.message}
         </p>
       )}
     </div>

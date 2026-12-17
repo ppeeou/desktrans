@@ -60,31 +60,33 @@ pub struct Transcription {
     pub language: Language,
 }
 
-/// 발화에 쓰인 언어. 번역은 영어에만 적용하므로 영어와 한국어만 따로 구분한다.
-#[derive(Debug, Clone, PartialEq, Eq)]
+/// 발화에 쓰인 언어.
+///
+/// 이 앱이 다루는 언어는 영어와 한국어 둘뿐이다. 받아쓰기는 반드시 이 둘 중 하나로 한다.
+/// 음성 인식 모델이 백 가지 언어를 알더라도 그중에서 고르게 두지 않는다. 그렇게 두면
+/// 숨소리나 잡음을 엉뚱한 언어의 글자로 받아쓰는 일이 생긴다.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Language {
     English,
     Korean,
-    /// 그 밖의 언어. 안의 값은 ISO 639-1 코드("ja", "fr" 등).
-    Other(String),
 }
 
 impl Language {
-    /// Whisper가 알려주는 ISO 639-1 코드("en", "ko" 등)를 해석한다.
-    pub fn from_code(code: &str) -> Self {
-        match code {
-            "en" => Self::English,
-            "ko" => Self::Korean,
-            other => Self::Other(other.to_string()),
-        }
-    }
-
-    /// ISO 639-1 코드. `from_code`의 반대.
-    pub fn code(&self) -> &str {
+    /// ISO 639-1 코드("en", "ko").
+    pub fn code(self) -> &'static str {
         match self {
             Self::English => "en",
             Self::Korean => "ko",
-            Self::Other(code) => code,
+        }
+    }
+
+    /// 소리가 영어일 가능성과 한국어일 가능성을 받아, 더 그럴듯한 쪽을 고른다.
+    /// 둘이 같으면(둘 다 0인 경우 포함) 번역 대상인 영어로 본다.
+    pub fn more_likely(english_probability: f32, korean_probability: f32) -> Self {
+        if korean_probability > english_probability {
+            Self::Korean
+        } else {
+            Self::English
         }
     }
 }
@@ -153,3 +155,21 @@ pub trait MeetingStore: Send + Sync {
 #[derive(Debug, Clone, PartialEq, Error)]
 #[error("회의 기록을 저장할 수 없습니다: {0}")]
 pub struct StoreError(pub String);
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_language_with_the_higher_probability_is_chosen() {
+        assert_eq!(Language::more_likely(0.7, 0.2), Language::English);
+        assert_eq!(Language::more_likely(0.1, 0.6), Language::Korean);
+    }
+
+    #[test]
+    fn a_sound_that_is_neither_is_still_treated_as_one_of_the_two() {
+        // 숨소리처럼 다른 언어(또는 아무 언어도 아닌 것)로 판단된 소리.
+        assert_eq!(Language::more_likely(0.01, 0.03), Language::Korean);
+        assert_eq!(Language::more_likely(0.0, 0.0), Language::English);
+    }
+}

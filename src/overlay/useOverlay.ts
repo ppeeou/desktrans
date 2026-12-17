@@ -1,11 +1,14 @@
 import { useEffect, useReducer } from "react";
 import {
   getListeningStatus,
+  onInterim,
+  onListeningFailed,
   onListeningStatus,
   onTranscriptionFailed,
   onTranslation,
   onTranslationFailed,
   onUtterance,
+  onUtterancesMerged,
   startListening,
   stopListening,
 } from "../lib/ipc";
@@ -32,11 +35,24 @@ export function useOverlay(): OverlayState & { toggle: () => void } {
       onUtterance((utterance) =>
         dispatch({ type: "utteranceHeard", utterance }),
       ),
-      onTranscriptionFailed((message) => dispatch({ type: "failed", message })),
+      onUtterancesMerged(({ replacedIds, sentence }) =>
+        dispatch({ type: "utterancesMerged", replacedIds, sentence }),
+      ),
+      onInterim(({ origin, text }) =>
+        dispatch({ type: "interimUpdated", origin, text }),
+      ),
+      onListeningFailed((message) =>
+        dispatch({ type: "failed", about: "listening", message }),
+      ),
+      onTranscriptionFailed((message) =>
+        dispatch({ type: "failed", about: "listening", message }),
+      ),
       onTranslation(({ utteranceId, text }) =>
         dispatch({ type: "translationUpdated", utteranceId, text }),
       ),
-      onTranslationFailed((message) => dispatch({ type: "failed", message })),
+      onTranslationFailed((message) =>
+        dispatch({ type: "failed", about: "translation", message }),
+      ),
     ];
     // 창이 열리기 전에 이미 켜져 있었을 수 있다.
     void getListeningStatus().then((status) =>
@@ -54,7 +70,11 @@ export function useOverlay(): OverlayState & { toggle: () => void } {
     switch (state.status.kind) {
       case "off":
         startListening().catch((error: unknown) =>
-          dispatch({ type: "failed", message: String(error) }),
+          dispatch({
+            type: "failed",
+            about: "listening",
+            message: String(error),
+          }),
         );
         break;
       case "finishing":

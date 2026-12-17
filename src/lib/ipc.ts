@@ -85,8 +85,8 @@ export interface Utterance {
   id: number;
   origin: AudioOrigin;
   text: string;
-  /** ISO 639-1 코드("en", "ko" 등). */
-  language: string;
+  /** 받아쓴 언어. 이 앱은 영어와 한국어만 다룬다. */
+  language: "en" | "ko";
   /** 번역을 켜고 몇 ms 뒤에 이 말이 시작됐는지. */
   startedAfterMs: number;
 }
@@ -115,10 +115,49 @@ export async function onListeningStatus(
   );
 }
 
+/**
+ * 번역을 켜지 못했을 때 불린다. 트레이 메뉴에서 시작한 경우에도 이유를 알 수 있게 한다.
+ */
+export async function onListeningFailed(
+  handler: (message: string) => void,
+): Promise<Unsubscribe> {
+  return listen<string>("listening-failed", (event) => handler(event.payload));
+}
+
 export async function onUtterance(
   handler: (utterance: Utterance) => void,
 ): Promise<Unsubscribe> {
   return listen<Utterance>("utterance", (event) => handler(event.payload));
+}
+
+/** 문장이 끝나서, 앞서 받은 절들을 한 문장으로 바꾸라는 알림. */
+export interface MergedUtterances {
+  /** `sentence`로 대체되는 발화들의 번호. */
+  replacedIds: number[];
+  /** 절들을 이은 문장 전체. 새 번호를 가지며, 문장 전체의 번역이 이 번호로 뒤따라온다. */
+  sentence: Utterance;
+}
+
+export async function onUtterancesMerged(
+  handler: (merged: MergedUtterances) => void,
+): Promise<Unsubscribe> {
+  return listen<MergedUtterances>("utterances-merged", (event) =>
+    handler(event.payload),
+  );
+}
+
+/** 말하는 중이라 아직 바뀔 수 있는 글. 확정되면 `onUtterance`로 다시 온다. */
+export interface InterimText {
+  origin: AudioOrigin;
+  /** 빈 글이면 "지금은 확정을 기다리는 글이 없다"는 뜻이다. */
+  text: string;
+}
+
+/** 같은 소스의 직전 글을 대신하는 새 글이 올 때마다 불린다. */
+export async function onInterim(
+  handler: (interim: InterimText) => void,
+): Promise<Unsubscribe> {
+  return listen<InterimText>("interim", (event) => handler(event.payload));
 }
 
 /** 발화 하나를 받아쓰지 못했을 때 불린다. 번역은 계속된다. */

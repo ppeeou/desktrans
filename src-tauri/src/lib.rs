@@ -6,9 +6,12 @@
 mod adapters;
 mod app_state;
 mod commands;
+#[cfg(test)]
+mod end_to_end_tests;
 mod launch_options;
 mod listening;
 mod listening_switch;
+mod recording_badge;
 mod settings_store;
 mod tray;
 mod updater;

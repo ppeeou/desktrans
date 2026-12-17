@@ -5,6 +5,8 @@
 //! 외부 세계와의 연결은 `src-tauri`의 어댑터가 맡는다.
 
 pub mod audio;
+pub mod clause_boundary;
+pub mod clause_committer;
 pub mod echo_filter;
 pub mod folder_name;
 pub mod interpreter;
@@ -13,6 +15,7 @@ pub mod meeting;
 pub mod pipeline;
 pub mod ports;
 pub mod segmenter;
+pub mod sentence_merger;
 pub mod settings;
 pub mod speech_detector;
 pub mod summarize;

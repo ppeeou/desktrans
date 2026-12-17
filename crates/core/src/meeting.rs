@@ -15,12 +15,12 @@ use thiserror::Error;
 use crate::audio::AudioOrigin;
 use crate::folder_name::{finished_folder_name, in_progress_folder_name, unused_name};
 use crate::interpreter::{InterpreterEvent, LiveInterpreter};
-use crate::pipeline::{TranscriptionEvent, TranscriptionOptions};
+use crate::pipeline::{TranscriptionEvent, TranscriptionOptions, Utterance};
 use crate::ports::{
     AudioError, AudioSource, Clock, Llm, LlmError, MeetingStore, SpeechDetector, StoreError,
     Transcriber,
 };
-use crate::summarize::{UNTITLED, summarize};
+use crate::summarize::{SummaryOptions, UNTITLED, summarize};
 use crate::transcript_md::{
     SUMMARY_FILE, TRANSCRIPT_FILE, TranscriptEntry, summary_markdown, transcript_markdown,
 };
@@ -129,11 +129,10 @@ impl LiveMeeting {
 
     /// 회의를 끝낸다. 남은 소리를 끝까지 받아쓰고 번역한 뒤, 요약을 쓰고 폴더 이름을 정한다.
     ///
-    /// `max_section_chars`는 요약 모델이 한 번에 읽을 수 있는 양이 적을 때 준다(`summarize` 참고).
     pub fn finish(
         self,
         summarizer: &dyn Llm,
-        max_section_chars: Option<usize>,
+        summary_options: SummaryOptions,
     ) -> Result<MeetingOutcome, StoreError> {
         self.interpreter.finish();
         let record = lock(&self.record);
@@ -146,7 +145,7 @@ impl LiveMeeting {
         record.save_transcript(store)?;
 
         let (title, summary, summary_error) =
-            match summarize(summarizer, &record.transcript_entries(), max_section_chars) {
+            match summarize(summarizer, &record.transcript_entries(), summary_options) {
                 Ok(summary) => {
                     let markdown =
                         summary_markdown(record.started_at, &summary.title, &summary.body);
@@ -201,9 +200,40 @@ impl Record {
                     None => false,
                 }
             }
+            InterpreterEvent::Transcription(TranscriptionEvent::Merged {
+                replaced_ids,
+                sentence,
+            }) => {
+                self.merge(replaced_ids, sentence);
+                true
+            }
             // 번역 중간 과정과 실패는 화면에만 보이고 회의록에는 남기지 않는다.
             _ => false,
         }
+    }
+
+    /// 절 단위로 적어 둔 줄들을 한 문장의 줄로 바꾼다.
+    ///
+    /// 문장 전체의 번역은 조금 뒤에 온다. 그때까지는 절마다 해 둔 번역을 이어 붙여 둔다.
+    fn merge(&mut self, replaced_ids: &[u64], sentence: &Utterance) {
+        let is_replaced = |id: &u64| replaced_ids.contains(id);
+        let Some(position) = self.entries.iter().position(|(id, _)| is_replaced(id)) else {
+            return;
+        };
+        let translations_so_far: Vec<&str> = self
+            .entries
+            .iter()
+            .filter(|(id, _)| is_replaced(id))
+            .filter_map(|(_, entry)| entry.translation.as_deref())
+            .collect();
+        let merged = TranscriptEntry {
+            spoken_at: self.started_at + whole_seconds(sentence.started_after),
+            origin: sentence.origin,
+            original: sentence.text.clone(),
+            translation: (!translations_so_far.is_empty()).then(|| translations_so_far.join(" ")),
+        };
+        self.entries.retain(|(id, _)| !is_replaced(id));
+        self.entries.insert(position, (sentence.id, merged));
     }
 
     fn save_transcript(&self, store: &dyn MeetingStore) -> Result<(), StoreError> {
@@ -243,20 +273,24 @@ mod tests {
 
     const IN_PROGRESS: &str = "2026-12-17_1432_진행중";
 
-    /// 1초 쉬고 1초 말하기를 `utterances`번 반복하는 소리. 첫 말은 14:32:01에 시작한다.
+    /// 1.5초 쉬고 1초 말하기를 `utterances`번 반복하는 소리.
+    /// 첫 말은 14:32:01에, 다음 말은 14:32:03에 시작한다.
     fn audio(utterances: usize) -> Vec<(AudioOrigin, Box<dyn AudioSource>)> {
         let format = AudioFormat {
             sample_rate: 16_000,
             channels: 1,
         };
-        let chunk = |value: f32| AudioChunk {
+        let pause = || AudioChunk {
             format,
-            samples: vec![value; 16_000],
+            samples: vec![0.0; 24_000],
         };
-        let mut chunks: Vec<AudioChunk> = (0..utterances)
-            .flat_map(|_| [chunk(0.0), chunk(1.0)])
-            .collect();
-        chunks.push(chunk(0.0));
+        let speech = || AudioChunk {
+            format,
+            samples: vec![1.0; 16_000],
+        };
+        let mut chunks: Vec<AudioChunk> =
+            (0..utterances).flat_map(|_| [pause(), speech()]).collect();
+        chunks.push(pause());
         let source: Box<dyn AudioSource> = Box::new(FakeAudioSource::playing(chunks));
         vec![(AudioOrigin::SystemAudio, source)]
     }
@@ -274,6 +308,7 @@ mod tests {
             transcriber: Box::new(transcriber),
             transcription_options: TranscriptionOptions {
                 skip_microphone_echo: false,
+                interim_every: None,
             },
             translator: Box::new(translator),
             store: Arc::new(store.clone()),
@@ -300,7 +335,11 @@ mod tests {
         );
         let summarizer = FakeLlm::replying(&["제목: 출시 일정 회의\n\n금요일에 출시하기로 했다."]);
 
-        let meeting = saved(meeting.finish(&summarizer, None).unwrap());
+        let meeting = saved(
+            meeting
+                .finish(&summarizer, SummaryOptions::default())
+                .unwrap(),
+        );
 
         let folder = "2026-12-17_1432_출시 일정 회의";
         assert_eq!(meeting.folder, folder);
@@ -312,10 +351,10 @@ mod tests {
              \n\
              - 시작: 2026-12-17 14:32\n\
              \n\
-             **[14:32:00] 상대** Let's get started.\n\
+             **[14:32:01] 상대** Let's get started.\n\
              > 시작하죠.\n\
              \n\
-             **[14:32:02] 상대** We ship on Friday.\n\
+             **[14:32:03] 상대** We ship on Friday.\n\
              > 금요일에 출시합니다.\n"
         );
         assert_eq!(
@@ -363,12 +402,85 @@ mod tests {
 
         let meeting = saved(
             meeting
-                .finish(&FakeLlm::replying(&["제목: 짧은 확인\n확인했다."]), None)
+                .finish(
+                    &FakeLlm::replying(&["제목: 짧은 확인\n확인했다."]),
+                    SummaryOptions::default(),
+                )
                 .unwrap(),
         );
 
         let transcript = store.file(&meeting.folder, "회의록.md").unwrap();
-        assert!(transcript.ends_with("**[14:32:00] 상대** 네, 알겠습니다.\n"));
+        assert!(transcript.ends_with("**[14:32:01] 상대** 네, 알겠습니다.\n"));
+    }
+
+    #[test]
+    fn a_sentence_heard_in_pieces_is_recorded_as_one_line_with_its_whole_translation() {
+        use std::time::Duration;
+
+        let mut record = Record {
+            folder: IN_PROGRESS.into(),
+            started_at: FixedClock::at(14, 32, 0).0,
+            entries: Vec::new(),
+        };
+        let utterance = |id: u64, text: &str, seconds: u64| Utterance {
+            id,
+            origin: AudioOrigin::SystemAudio,
+            text: text.into(),
+            language: Language::English,
+            started_after: Duration::from_secs(seconds),
+        };
+        let heard = |utterance: Utterance| {
+            InterpreterEvent::Transcription(TranscriptionEvent::Heard(utterance))
+        };
+        let translated = |utterance_id: u64, text: &str| {
+            InterpreterEvent::Translation(TranslationEvent::Finished {
+                utterance_id,
+                text: text.into(),
+            })
+        };
+        let lines = |record: &Record| -> Vec<(String, Option<String>)> {
+            record
+                .transcript_entries()
+                .into_iter()
+                .map(|entry| (entry.original, entry.translation))
+                .collect()
+        };
+
+        // 절 두 개가 따로 들리고 따로 번역된다.
+        record.note(&heard(utterance(1, "We ship on Friday", 5)));
+        record.note(&translated(1, "금요일에 출시합니다"));
+        record.note(&heard(utterance(2, "because the tests passed.", 7)));
+        record.note(&translated(2, "테스트가 통과했기 때문에."));
+        // 문장이 끝나 한 문장으로 합쳐진다.
+        record.note(&InterpreterEvent::Transcription(
+            TranscriptionEvent::Merged {
+                replaced_ids: vec![1, 2],
+                sentence: utterance(3, "We ship on Friday because the tests passed.", 5),
+            },
+        ));
+
+        // 문장 전체의 번역이 오기 전: 조각 번역을 이어 붙여 둔다.
+        assert_eq!(
+            lines(&record),
+            [(
+                "We ship on Friday because the tests passed.".to_string(),
+                Some("금요일에 출시합니다 테스트가 통과했기 때문에.".to_string())
+            )]
+        );
+
+        // 문장 전체의 번역이 오면 그것으로 바꾼다.
+        record.note(&translated(3, "테스트가 통과해서 금요일에 출시합니다."));
+        assert_eq!(
+            lines(&record),
+            [(
+                "We ship on Friday because the tests passed.".to_string(),
+                Some("테스트가 통과해서 금요일에 출시합니다.".to_string())
+            )]
+        );
+        assert_eq!(
+            record.transcript_entries()[0].spoken_at,
+            FixedClock::at(14, 32, 5).0
+        );
     }
 
     #[test]
@@ -383,7 +495,10 @@ mod tests {
         let summarizer_that_must_not_be_called = FakeLlm::replying(&[]);
 
         let outcome = meeting
-            .finish(&summarizer_that_must_not_be_called, None)
+            .finish(
+                &summarizer_that_must_not_be_called,
+                SummaryOptions::default(),
+            )
             .unwrap();
 
         assert_eq!(outcome, MeetingOutcome::NothingSaid);
@@ -401,7 +516,11 @@ mod tests {
         );
         let broken_summarizer = FakeLlm::returning(vec![Err(LlmError::MissingApiKey)]);
 
-        let meeting = saved(meeting.finish(&broken_summarizer, None).unwrap());
+        let meeting = saved(
+            meeting
+                .finish(&broken_summarizer, SummaryOptions::default())
+                .unwrap(),
+        );
 
         assert_eq!(meeting.folder, "2026-12-17_1432_회의");
         assert_eq!(meeting.summary, None);
@@ -422,12 +541,15 @@ mod tests {
 
         let meeting = saved(
             meeting
-                .finish(&FakeLlm::replying(&["제목: 시작\n시작했다."]), None)
+                .finish(
+                    &FakeLlm::replying(&["제목: 시작\n시작했다."]),
+                    SummaryOptions::default(),
+                )
                 .unwrap(),
         );
 
         let transcript = store.file(&meeting.folder, "회의록.md").unwrap();
-        assert!(transcript.ends_with("**[14:32:00] 상대** Let's get started.\n"));
+        assert!(transcript.ends_with("**[14:32:01] 상대** Let's get started.\n"));
     }
 
     #[test]
@@ -442,7 +564,10 @@ mod tests {
             );
             saved(
                 meeting
-                    .finish(&FakeLlm::replying(&["제목: 스탠드업\n짧은 회의."]), None)
+                    .finish(
+                        &FakeLlm::replying(&["제목: 스탠드업\n짧은 회의."]),
+                        SummaryOptions::default(),
+                    )
                     .unwrap(),
             )
             .folder
@@ -467,6 +592,7 @@ mod tests {
             transcriber: Box::new(FakeTranscriber::saying(&[])),
             transcription_options: TranscriptionOptions {
                 skip_microphone_echo: false,
+                interim_every: None,
             },
             translator: Box::new(FakeLlm::replying(&[])),
             store: Arc::new(store.clone()),

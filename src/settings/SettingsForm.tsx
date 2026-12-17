@@ -1,9 +1,10 @@
 // 설정 입력 폼.
 //
-// 화면에서 고치는 값은 "초안"으로만 들고 있다가 저장 버튼을 누를 때 `onSave`로 넘긴다.
+// 저장 버튼이 없다. 값을 고치면 곧바로 `onSave`로 넘겨 저장한다. 고르기만 하고 저장을
+// 잊어 설정이 적용되지 않는 일을 막기 위해서다.
 // 실제 저장과 폴더 선택 창은 밖에서 받으므로, 이 컴포넌트는 Tauri 없이 테스트할 수 있다.
 
-import { useCallback, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   FONT_SIZE_RANGE_PX,
   type LlmProvider,
@@ -21,6 +22,14 @@ const WHISPER_MODEL_LABELS: Record<WhisperModel, string> = {
 
 type SaveResult =
   { kind: "none" } | { kind: "saved" } | { kind: "failed"; message: string };
+
+/**
+ * 저장해도 되는 상태인지. 서비스를 막 바꿔 모델 목록을 불러오는 동안에는 고른 모델이
+ * 잠깐 비어 있는데, 그 순간의 값은 저장하지 않는다.
+ */
+function isComplete(settings: Settings): boolean {
+  return settings.translation.model !== "" && settings.summary.model !== "";
+}
 
 interface SettingsFormProps {
   initialSettings: Settings;
@@ -44,7 +53,6 @@ export function SettingsForm({
   // 모델 입력이 목록을 불러온 뒤 스스로 값을 고치기도 하므로, 그 시점의 최신 초안에 덧붙인다.
   const edit = useCallback((change: Partial<Settings>) => {
     setDraft((current) => ({ ...current, ...change }));
-    setSaveResult({ kind: "none" });
   }, []);
   const editTranslation = useCallback(
     (translation: Settings["translation"]) => edit({ translation }),
@@ -55,23 +63,38 @@ export function SettingsForm({
     [edit],
   );
 
+  // 값이 바뀔 때마다 저장한다. 마지막으로 저장을 맡긴 값을 기억해, 같은 값을 다시 보내지 않는다.
+  const lastSubmitted = useRef(initialSettings);
+  useEffect(() => {
+    if (draft === lastSubmitted.current || !isComplete(draft)) return;
+    lastSubmitted.current = draft;
+    onSave(draft)
+      .then(() => setSaveResult({ kind: "saved" }))
+      .catch((error: unknown) =>
+        setSaveResult({ kind: "failed", message: String(error) }),
+      );
+  }, [draft, onSave]);
+
   const chooseFolder = async () => {
     const folder = await onPickFolder();
     if (folder !== null) edit({ outputDir: folder });
   };
 
-  const submit = async (event: FormEvent) => {
-    event.preventDefault();
-    try {
-      await onSave(draft);
-      setSaveResult({ kind: "saved" });
-    } catch (error) {
-      setSaveResult({ kind: "failed", message: String(error) });
-    }
-  };
-
   return (
-    <form className="settings" onSubmit={(event) => void submit(event)}>
+    <form className="settings" onSubmit={(event) => event.preventDefault()}>
+      <div className="settings__save-status">
+        <p className="settings__hint">
+          바꾼 값은 바로 저장됩니다. 받아쓸 소리와 모델 설정은 번역을 껐다 켠
+          뒤부터 적용됩니다.
+        </p>
+        {saveResult.kind === "saved" && (
+          <span role="status">저장했습니다.</span>
+        )}
+        {saveResult.kind === "failed" && (
+          <span role="alert">저장하지 못했습니다: {saveResult.message}</span>
+        )}
+      </div>
+
       <fieldset>
         <legend>받아쓸 소리</legend>
         <label>
@@ -221,16 +244,6 @@ export function SettingsForm({
           }
         />
       </label>
-
-      <div className="settings__actions">
-        <button type="submit">저장</button>
-        {saveResult.kind === "saved" && (
-          <span role="status">저장했습니다.</span>
-        )}
-        {saveResult.kind === "failed" && (
-          <span role="alert">{saveResult.message}</span>
-        )}
-      </div>
     </form>
   );
 }

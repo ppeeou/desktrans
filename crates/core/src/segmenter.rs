@@ -6,8 +6,10 @@
 //!
 //! 규칙:
 //! - 말소리가 들리면 발화를 시작한다. 첫소리가 잘리지 않게 직전 0.2초도 함께 담는다.
-//! - 말이 0.6초 멈추면 발화를 끝낸다.
-//! - 쉬지 않고 말해도 12초가 되면 강제로 끊는다(자막이 너무 늦어지지 않게).
+//! - 말이 1초 멈추면 발화를 끝낸다.
+//! - 쉬지 않고 말해도 12초가 되면 강제로 끊는다(한 번에 받아쓸 소리가 너무 길어지지 않게).
+//!   이때 딱 12초 지점이 아니라 최근 2초 가운데 가장 조용한 순간에서 끊는다. 아무 데서나
+//!   끊으면 낱말 한가운데가 잘려 앞뒤 발화 모두에서 그 낱말이 사라진다.
 //! - 말소리가 0.2초도 안 되는 발화는 버린다(딸깍 소리, 기침 등).
 //!
 //! 말소리인지는 `SpeechDetector`가 20ms 프레임 단위로 판단한다.
@@ -22,9 +24,17 @@ pub const FRAME_SAMPLES: usize = 320;
 
 const FRAMES_PER_SECOND: usize = 50;
 const PRE_ROLL_FRAMES: usize = FRAMES_PER_SECOND / 5; // 0.2초
-const SILENCE_FRAMES_TO_END: usize = FRAMES_PER_SECOND * 6 / 10; // 0.6초
+/// 말이 이만큼 멈추면 발화가 끝난 것으로 본다(1초).
+///
+/// 말 속의 쉼은 대개 0.2~1초다. 낱말을 고르거나 숨을 쉬는 쉼이 여기에 든다. 1초를 넘는 쉼은
+/// 대개 말이 실제로 끝났거나 화제가 바뀌는 자리다. 이보다 짧게 잡으면 문장 한가운데의 쉼에서
+/// 발화가 끝나 문장이 토막 난다. 길게 잡는 대가는 발화의 마지막 문장이 그만큼 늦게 확정되는
+/// 것뿐이다. 말하는 도중의 절은 이 값과 상관없이 먼저 나간다(`clause_committer` 참고).
+const SILENCE_FRAMES_TO_END: usize = FRAMES_PER_SECOND;
 const MIN_SPEECH_FRAMES: usize = FRAMES_PER_SECOND / 5; // 0.2초
 const MAX_SEGMENT_FRAMES: usize = FRAMES_PER_SECOND * 12; // 12초
+/// 너무 긴 발화를 끊을 때, 끊을 자리를 찾아보는 범위(발화의 끝에서부터).
+const SPLIT_SEARCH_FRAMES: usize = FRAMES_PER_SECOND * 2; // 2초
 
 /// 잘라낸 발화 하나.
 #[derive(Debug, Clone, PartialEq)]
@@ -33,6 +43,22 @@ pub struct SpeechSegment {
     pub samples: Vec<f32>,
     /// 스트림 시작부터 센, 이 발화의 첫 샘플 위치. 발화가 언제 시작됐는지 알려준다.
     pub start_sample: u64,
+}
+
+/// 아직 끝나지 않은 발화의 지금까지 모습.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SpeechInProgress<'a> {
+    /// 스트림 시작부터 센, 이 발화의 첫 샘플 위치.
+    pub start_sample: u64,
+    /// 지금까지 담긴 16kHz 모노 샘플.
+    pub samples: &'a [f32],
+}
+
+impl SpeechInProgress<'_> {
+    /// 이 발화가 지금까지 스트림에서 차지한 구간(샘플 위치).
+    pub fn range(&self) -> Range<u64> {
+        self.start_sample..self.start_sample + self.samples.len() as u64
+    }
 }
 
 impl SpeechSegment {
@@ -61,9 +87,8 @@ enum State {
 struct OpenSegment {
     samples: Vec<f32>,
     start_sample: u64,
-    speech_frames: usize,
-    /// 가장 최근 말소리 이후로 이어진 조용한 프레임 수.
-    trailing_silence_frames: usize,
+    /// 담긴 프레임마다, 말소리로 판단됐는지. 직전 0.2초(시작 전의 조용한 프레임)도 포함한다.
+    frame_is_speech: Vec<bool>,
 }
 
 impl Segmenter {
@@ -89,20 +114,20 @@ impl Segmenter {
             .collect()
     }
 
-    /// 지금 담고 있는 발화가 시작된 위치. 말하는 중이 아니면 없다.
-    pub fn speech_in_progress_since(&self) -> Option<u64> {
+    /// 지금 담고 있는, 아직 끝나지 않은 발화. 말하는 중이 아니면 없다.
+    pub fn speech_in_progress(&self) -> Option<SpeechInProgress<'_>> {
         match &self.state {
-            State::InSpeech(open) => Some(open.start_sample),
+            State::InSpeech(open) => Some(SpeechInProgress {
+                start_sample: open.start_sample,
+                samples: &open.samples,
+            }),
             State::Waiting { .. } => None,
         }
     }
 
     /// 소리가 끝났을 때 부른다. 담고 있던 발화가 있으면 마무리해 돌려준다.
     pub fn finish(&mut self) -> Option<SpeechSegment> {
-        match std::mem::replace(&mut self.state, State::waiting()) {
-            State::InSpeech(open) => open.into_segment_if_long_enough(),
-            State::Waiting { .. } => None,
-        }
+        std::mem::replace(&mut self.state, State::waiting()).into_segment_if_long_enough()
     }
 
     fn push_frame(&mut self, frame: &[f32]) -> Option<SpeechSegment> {
@@ -125,13 +150,19 @@ impl Segmenter {
             }
             State::InSpeech(open) => {
                 open.add(frame, is_speech);
-                if !open.should_end() {
-                    return None;
+                if open.paused_long_enough() {
+                    let finished = std::mem::replace(&mut self.state, State::waiting());
+                    return finished.into_segment_if_long_enough();
                 }
-                match std::mem::replace(&mut self.state, State::waiting()) {
-                    State::InSpeech(finished) => finished.into_segment_if_long_enough(),
-                    State::Waiting { .. } => None,
+                if open.is_too_long() {
+                    let (finished, rest) = open.split_at_quietest_recent_moment();
+                    self.state = match rest {
+                        Some(rest) => State::InSpeech(rest),
+                        None => State::waiting(),
+                    };
+                    return finished.into_segment_if_long_enough();
                 }
+                None
             }
         }
     }
@@ -141,6 +172,13 @@ impl State {
     fn waiting() -> Self {
         Self::Waiting {
             recent_frames: VecDeque::new(),
+        }
+    }
+
+    fn into_segment_if_long_enough(self) -> Option<SpeechSegment> {
+        match self {
+            Self::InSpeech(open) => open.into_segment_if_long_enough(),
+            Self::Waiting { .. } => None,
         }
     }
 }
@@ -155,31 +193,75 @@ impl OpenSegment {
         let mut samples: Vec<f32> = recent_frames.iter().flatten().copied().collect();
         let start_sample = first_speech_frame_start - samples.len() as u64;
         samples.extend_from_slice(first_speech_frame);
+        let mut frame_is_speech = vec![false; recent_frames.len()];
+        frame_is_speech.push(true);
         Self {
             samples,
             start_sample,
-            speech_frames: 1,
-            trailing_silence_frames: 0,
+            frame_is_speech,
         }
     }
 
     fn add(&mut self, frame: &[f32], is_speech: bool) {
         self.samples.extend_from_slice(frame);
-        if is_speech {
-            self.speech_frames += 1;
-            self.trailing_silence_frames = 0;
-        } else {
-            self.trailing_silence_frames += 1;
-        }
+        self.frame_is_speech.push(is_speech);
     }
 
-    fn should_end(&self) -> bool {
-        self.trailing_silence_frames >= SILENCE_FRAMES_TO_END
-            || self.samples.len() >= MAX_SEGMENT_FRAMES * FRAME_SAMPLES
+    /// 가장 최근 말소리 이후로, 발화가 끝났다고 볼 만큼 조용했는지.
+    fn paused_long_enough(&self) -> bool {
+        let trailing_silence_frames = self
+            .frame_is_speech
+            .iter()
+            .rev()
+            .take_while(|is_speech| !**is_speech)
+            .count();
+        trailing_silence_frames >= SILENCE_FRAMES_TO_END
+    }
+
+    fn is_too_long(&self) -> bool {
+        self.frame_is_speech.len() >= MAX_SEGMENT_FRAMES
+    }
+
+    /// 너무 길어진 발화를 둘로 나눈다. 최근 2초 가운데 가장 조용한 프레임의 바로 뒤에서 나눈다.
+    /// 뒤쪽에 말소리가 남아 있으면 그것으로 다음 발화를 이어 간다.
+    fn split_at_quietest_recent_moment(&mut self) -> (State, Option<OpenSegment>) {
+        let frames = self.frame_is_speech.len();
+        let search_from = frames.saturating_sub(SPLIT_SEARCH_FRAMES);
+        let energy_of = |frame: usize| -> f32 {
+            self.samples[frame * FRAME_SAMPLES..(frame + 1) * FRAME_SAMPLES]
+                .iter()
+                .map(|sample| sample * sample)
+                .sum()
+        };
+        // 똑같이 조용한 프레임이 여럿이면 가장 뒤의 것을 고른다(발화를 덜 잘게 나눈다).
+        let quietest = (search_from..frames)
+            .rev()
+            .min_by(|a, b| energy_of(*a).total_cmp(&energy_of(*b)))
+            .unwrap_or(frames - 1);
+        let split_frame = quietest + 1;
+
+        let rest_samples = self.samples.split_off(split_frame * FRAME_SAMPLES);
+        let rest_is_speech = self.frame_is_speech.split_off(split_frame);
+        let rest = rest_is_speech.contains(&true).then(|| OpenSegment {
+            start_sample: self.start_sample + self.samples.len() as u64,
+            samples: rest_samples,
+            frame_is_speech: rest_is_speech,
+        });
+        let finished = OpenSegment {
+            samples: std::mem::take(&mut self.samples),
+            start_sample: self.start_sample,
+            frame_is_speech: std::mem::take(&mut self.frame_is_speech),
+        };
+        (State::InSpeech(finished), rest)
     }
 
     fn into_segment_if_long_enough(self) -> Option<SpeechSegment> {
-        (self.speech_frames >= MIN_SPEECH_FRAMES).then_some(SpeechSegment {
+        let speech_frames = self
+            .frame_is_speech
+            .iter()
+            .filter(|is_speech| **is_speech)
+            .count();
+        (speech_frames >= MIN_SPEECH_FRAMES).then_some(SpeechSegment {
             samples: self.samples,
             start_sample: self.start_sample,
         })
@@ -220,21 +302,22 @@ mod tests {
     #[test]
     fn speech_ends_after_a_pause() {
         let mut segmenter = segmenter();
-        let audio = [silence(1.0), speech(2.0), silence(1.0)].concat();
+        let audio = [silence(1.0), speech(2.0), silence(1.5)].concat();
 
         let segments = segmenter.push(&audio);
 
         assert_eq!(segments.len(), 1);
-        // 직전 0.2초 + 말 2초 + 끝을 확인하는 데 걸린 0.6초.
-        assert!((seconds(&segments[0]) - 2.8).abs() < 0.01);
+        // 직전 0.2초 + 말 2초 + 끝을 확인하는 데 걸린 1초.
+        assert!((seconds(&segments[0]) - 3.2).abs() < 0.01);
         // 말은 1초에 시작했고, 그보다 0.2초 앞에서부터 담았다.
         assert_eq!(segments[0].start_sample, (0.8 * SECOND as f32) as u64);
     }
 
     #[test]
-    fn a_short_pause_does_not_split_the_speech() {
+    fn a_pause_for_thought_in_mid_sentence_does_not_split_the_speech() {
         let mut segmenter = segmenter();
-        let audio = [speech(1.0), silence(0.3), speech(1.0), silence(1.0)].concat();
+        // 낱말을 고르느라 0.8초 멈췄다가 말을 잇는다.
+        let audio = [speech(1.0), silence(0.8), speech(1.0), silence(1.5)].concat();
 
         let segments = segmenter.push(&audio);
 
@@ -242,16 +325,16 @@ mod tests {
     }
 
     #[test]
-    fn a_long_pause_splits_the_speech_in_two() {
+    fn a_pause_of_a_second_or_more_splits_the_speech_in_two() {
         let mut segmenter = segmenter();
-        let audio = [speech(1.0), silence(1.0), speech(1.0), silence(1.0)].concat();
+        let audio = [speech(1.0), silence(1.5), speech(1.0), silence(1.5)].concat();
 
         let segments = segmenter.push(&audio);
 
         assert_eq!(segments.len(), 2);
         assert_eq!(segments[0].start_sample, 0);
-        // 두 번째 말은 2초에 시작했고, 0.2초 앞에서부터 담았다.
-        assert_eq!(segments[1].start_sample, (1.8 * SECOND as f32) as u64);
+        // 두 번째 말은 2.5초에 시작했고, 0.2초 앞에서부터 담았다.
+        assert_eq!(segments[1].start_sample, (2.3 * SECOND as f32) as u64);
     }
 
     #[test]
@@ -267,9 +350,32 @@ mod tests {
     }
 
     #[test]
+    fn long_speech_is_cut_at_its_quietest_recent_moment_not_mid_word() {
+        let mut segmenter = segmenter();
+        // 11초 동안 말하다가 0.1초 동안 목소리가 잦아들고(낱말 사이), 다시 3초 동안 말한다.
+        let softer_between_words = vec![0.6; SECOND / 10];
+        let audio = [
+            speech(11.0),
+            softer_between_words,
+            speech(3.0),
+            silence(1.5),
+        ]
+        .concat();
+
+        let segments = segmenter.push(&audio);
+
+        assert_eq!(segments.len(), 2);
+        // 12초 지점이 아니라, 잦아든 구간의 끝(11.1초)에서 나뉜다.
+        assert!((seconds(&segments[0]) - 11.1).abs() < 0.01);
+        assert_eq!(segments[1].start_sample, (11.1 * SECOND as f32) as u64);
+        // 뒤쪽 발화는 이어지는 말 3초와, 끝을 확인하는 데 걸린 1초다.
+        assert!((seconds(&segments[1]) - 4.0).abs() < 0.01);
+    }
+
+    #[test]
     fn a_click_too_short_to_be_speech_is_dropped() {
         let mut segmenter = segmenter();
-        let audio = [silence(1.0), speech(0.1), silence(1.0)].concat();
+        let audio = [silence(1.0), speech(0.1), silence(1.5)].concat();
 
         assert_eq!(segmenter.push(&audio), []);
     }
@@ -286,23 +392,24 @@ mod tests {
     }
 
     #[test]
-    fn reports_where_the_speech_in_progress_started() {
+    fn exposes_the_speech_in_progress_while_it_lasts() {
         let mut segmenter = segmenter();
-        assert_eq!(segmenter.speech_in_progress_since(), None);
+        assert_eq!(segmenter.speech_in_progress(), None);
 
         segmenter.push(&[silence(1.0), speech(0.5)].concat());
-        assert_eq!(
-            segmenter.speech_in_progress_since(),
-            Some((0.8 * SECOND as f32) as u64)
-        );
+        let in_progress = segmenter.speech_in_progress().unwrap();
+        // 말은 1초에 시작했고, 직전 0.2초부터 담겼다.
+        assert_eq!(in_progress.start_sample, (0.8 * SECOND as f32) as u64);
+        assert_eq!(in_progress.samples.len(), (0.7 * SECOND as f32) as usize);
+        assert_eq!(in_progress.range().end, (1.5 * SECOND as f32) as u64);
 
-        segmenter.push(&silence(1.0));
-        assert_eq!(segmenter.speech_in_progress_since(), None);
+        segmenter.push(&silence(1.5));
+        assert_eq!(segmenter.speech_in_progress(), None);
     }
 
     #[test]
     fn the_result_does_not_depend_on_how_the_audio_is_chunked() {
-        let audio = [silence(1.0), speech(2.0), silence(1.0), speech(1.5)].concat();
+        let audio = [silence(1.0), speech(2.0), silence(1.5), speech(1.5)].concat();
 
         let mut whole = segmenter();
         let mut expected = whole.push(&audio);

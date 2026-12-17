@@ -46,6 +46,23 @@
   min-width: 0;
 }
 
+/* 창을 내려도 저장 결과가 보이도록 위에 붙여 둔다. */
+.settings__save-status {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding: 8px 0;
+  background: Canvas;
+
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.settings-window [role="status"] {
+  color: #2a8a4a;
+}
+
 .settings__hint {
   margin: 0;
   opacity: 0.75;

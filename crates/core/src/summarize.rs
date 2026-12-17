@@ -5,9 +5,13 @@
 //!
 //! 회의가 길면 로컬 모델은 한 번에 읽지 못할 수 있다. 그때는 회의록을 구간으로 나눠
 //! 구간마다 간추린 뒤, 간추린 것들을 모아 최종 요약을 쓴다.
+//!
+//! 반대로 회의록이 너무 짧으면 모델에게 맡기지 않는다. 요약할 내용이 없을 때 모델은
+//! "내용이 없다"고 하지 않고 그럴듯한 회의를 지어내기 때문이다(작은 모델일수록 심하다).
+//! 지침으로 막는 데는 한계가 있어서, 이 경우는 코드가 직접 "요약하지 않았다"고 적는다.
 
 use crate::ports::{Effort, Llm, LlmError, LlmRequest};
-use crate::transcript_md::{TranscriptEntry, speaker_name};
+use crate::transcript_md::{TRANSCRIPT_FILE, TranscriptEntry, speaker_name};
 
 /// 요약 결과.
 #[derive(Debug, Clone, PartialEq)]
@@ -20,6 +24,9 @@ pub struct MeetingSummary {
 
 /// 모델이 제목을 주지 않았을 때 쓰는 제목.
 pub const UNTITLED: &str = "회의";
+
+/// 내용이 짧아 요약하지 않은 회의의 제목.
+pub const TOO_SHORT_TITLE: &str = "짧은 기록";
 
 const TITLE_LABEL: &str = "제목:";
 
@@ -49,17 +56,29 @@ const SECTION_INSTRUCTIONS: &str = "\
 const COMBINED_INPUT_NOTE: &str =
     "아래는 회의를 구간별로 간추린 글입니다. 이것을 회의 기록으로 보고 요약을 쓰세요.\n\n";
 
+/// 요약 방식에 관한 선택.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SummaryOptions {
+    /// 회의록이 이 글자 수보다 길면 구간으로 나눠 요약한다.
+    /// 한 번에 읽을 수 있는 양이 적은 모델(로컬 모델)에 준다. `None`이면 나누지 않는다.
+    pub max_section_chars: Option<usize>,
+    /// 받아쓴 낱말이 이보다 적으면 모델에게 요약을 맡기지 않는다.
+    pub min_words: usize,
+}
+
 /// 회의록을 요약한다.
-///
-/// `max_section_chars`가 있으면, 회의록이 그보다 길 때 구간으로 나눠 요약한다.
-/// 한 번에 읽을 수 있는 양이 적은 모델(로컬 모델)에 쓴다.
 pub fn summarize(
     llm: &dyn Llm,
     entries: &[TranscriptEntry],
-    max_section_chars: Option<usize>,
+    options: SummaryOptions,
 ) -> Result<MeetingSummary, LlmError> {
+    let words = word_count(entries);
+    if words < options.min_words {
+        return Ok(too_short_to_summarize(words));
+    }
+
     let lines: Vec<String> = entries.iter().map(line_for_model).collect();
-    let sections = match max_section_chars {
+    let sections = match options.max_section_chars {
         Some(max_chars) => split_into_sections(&lines, max_chars),
         None => vec![lines.join("\n")],
     };
@@ -76,6 +95,25 @@ pub fn summarize(
 
     let reply = ask(llm, SUMMARY_INSTRUCTIONS, &transcript)?;
     Ok(parse_summary(&reply))
+}
+
+/// 받아쓴 말이 모두 몇 낱말인지.
+fn word_count(entries: &[TranscriptEntry]) -> usize {
+    entries
+        .iter()
+        .map(|entry| entry.original.split_whitespace().count())
+        .sum()
+}
+
+/// 요약할 만큼의 내용이 없을 때, 모델 대신 코드가 쓰는 요약.
+fn too_short_to_summarize(words: usize) -> MeetingSummary {
+    MeetingSummary {
+        title: TOO_SHORT_TITLE.to_string(),
+        body: format!(
+            "받아쓴 내용이 짧아(낱말 {words}개) 요약하지 않았습니다. \
+             전체 내용은 `{TRANSCRIPT_FILE}`에 있습니다."
+        ),
+    }
 }
 
 fn ask(llm: &dyn Llm, instructions: &str, input: &str) -> Result<String, LlmError> {
@@ -158,6 +196,19 @@ mod tests {
         }
     }
 
+    /// 아무리 짧아도 모델에게 맡기고, 나누지 않고 한 번에 요약한다.
+    const WHOLE: SummaryOptions = SummaryOptions {
+        max_section_chars: None,
+        min_words: 0,
+    };
+
+    fn in_sections_of(max_section_chars: usize) -> SummaryOptions {
+        SummaryOptions {
+            max_section_chars: Some(max_section_chars),
+            min_words: 0,
+        }
+    }
+
     fn two_entries() -> Vec<TranscriptEntry> {
         vec![
             entry(5, AudioOrigin::SystemAudio, "We ship on Friday."),
@@ -170,7 +221,7 @@ mod tests {
         let llm = FakeLlm::replying(&["제목: 출시 일정\n\n금요일에 출시한다."]);
         let requests = llm.requests();
 
-        summarize(&llm, &two_entries(), None).unwrap();
+        summarize(&llm, &two_entries(), WHOLE).unwrap();
 
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 1);
@@ -185,7 +236,7 @@ mod tests {
     fn the_first_line_becomes_the_title_and_the_rest_the_body() {
         let llm = FakeLlm::replying(&["제목: 출시 일정 회의\n\n## 요약\n금요일에 출시한다.\n"]);
 
-        let summary = summarize(&llm, &two_entries(), None).unwrap();
+        let summary = summarize(&llm, &two_entries(), WHOLE).unwrap();
 
         assert_eq!(
             summary,
@@ -221,7 +272,7 @@ mod tests {
         let llm = FakeLlm::replying(&["제목: 출시 일정\n요약"]);
         let requests = llm.requests();
 
-        summarize(&llm, &two_entries(), Some(10_000)).unwrap();
+        summarize(&llm, &two_entries(), in_sections_of(10_000)).unwrap();
 
         assert_eq!(requests.lock().unwrap().len(), 1);
     }
@@ -236,7 +287,7 @@ mod tests {
         ]);
         let requests = llm.requests();
 
-        let summary = summarize(&llm, &two_entries(), Some(45)).unwrap();
+        let summary = summarize(&llm, &two_entries(), in_sections_of(45)).unwrap();
 
         let requests = requests.lock().unwrap();
         assert_eq!(requests.len(), 3);
@@ -267,11 +318,56 @@ mod tests {
     }
 
     #[test]
+    fn a_transcript_with_too_few_words_is_not_given_to_the_model() {
+        // 낱말 6개. 이런 기록을 받으면 모델은 없는 회의를 지어내곤 한다.
+        let entries = vec![
+            entry(5, AudioOrigin::Microphone, "Hello, my name is..."),
+            entry(9, AudioOrigin::Microphone, "Once upon"),
+        ];
+        // 요약을 요청하면 답이 없는 가짜 모델이 패닉한다.
+        let model_that_must_not_be_called = FakeLlm::replying(&[]);
+        let options = SummaryOptions {
+            max_section_chars: None,
+            min_words: 40,
+        };
+
+        let summary = summarize(&model_that_must_not_be_called, &entries, options).unwrap();
+
+        assert_eq!(summary.title, "짧은 기록");
+        assert_eq!(
+            summary.body,
+            "받아쓴 내용이 짧아(낱말 6개) 요약하지 않았습니다. 전체 내용은 `회의록.md`에 있습니다."
+        );
+    }
+
+    #[test]
+    fn a_transcript_with_enough_words_is_summarized_by_the_model() {
+        let entries: Vec<TranscriptEntry> = (0..10)
+            .map(|second| {
+                entry(
+                    second,
+                    AudioOrigin::SystemAudio,
+                    "We will ship it on Friday.",
+                )
+            })
+            .collect();
+        let llm = FakeLlm::replying(&["제목: 출시 일정\n금요일에 출시한다."]);
+        let options = SummaryOptions {
+            max_section_chars: None,
+            min_words: 40,
+        };
+
+        let summary = summarize(&llm, &entries, options).unwrap();
+
+        assert_eq!(summary.title, "출시 일정");
+    }
+
+    #[test]
     fn a_failure_from_the_model_is_passed_on() {
         let llm = FakeLlm::returning(vec![Err(LlmError::MissingApiKey)]);
 
         assert_eq!(
-            summarize(&llm, &two_entries(), None),
+            summarize(&llm, &two_entries(), WHOLE),
             Err(LlmError::MissingApiKey)
         );
     }

@@ -11,7 +11,8 @@ function renderOverlay(changes: Partial<OverlayProps> = {}) {
   const props: OverlayProps = {
     status: { kind: "off" },
     captions: [],
-    error: null,
+    interim: {},
+    problem: null,
     appearance: { fontSizePx: 30, backgroundOpacity: 0.5 },
     onToggle: vi.fn(),
     onDragStart: vi.fn(),
@@ -114,11 +115,57 @@ describe("Overlay", () => {
     expect(screen.getByText("네, 알겠습니다.")).toBeInTheDocument();
   });
 
-  it("문제가 생기면 알려준다", () => {
-    renderOverlay({ error: "마이크 장치를 찾을 수 없습니다." });
+  it("말하는 중인 글을 확정된 자막 아래에 보여준다", () => {
+    renderOverlay({
+      status: { kind: "on" },
+      captions: [
+        {
+          id: 1,
+          origin: "systemAudio",
+          original: "Good morning everyone.",
+          translation: "좋은 아침입니다.",
+        },
+      ],
+      interim: { systemAudio: "Let's get started with" },
+    });
+
+    expect(screen.getByText("좋은 아침입니다.")).toBeInTheDocument();
+    expect(screen.getByText("Let's get started with")).toBeInTheDocument();
+  });
+
+  it("자막 없이 말하는 중인 글만 있어도 '듣는 중' 대신 그 글을 보여준다", () => {
+    renderOverlay({
+      status: { kind: "on" },
+      interim: { systemAudio: "Good morning" },
+    });
+
+    expect(screen.getByText("Good morning")).toBeInTheDocument();
+    expect(screen.queryByText("듣는 중…")).not.toBeInTheDocument();
+  });
+
+  it("번역 문제는 번역이 안 되는 이유임을 밝혀 알려준다", () => {
+    renderOverlay({
+      problem: {
+        about: "translation",
+        message: "Claude API 키가 없습니다. 설정에서 입력해 주세요.",
+      },
+    });
 
     expect(screen.getByRole("alert")).toHaveTextContent(
-      "마이크 장치를 찾을 수 없습니다.",
+      "번역 안 됨: Claude API 키가 없습니다. 설정에서 입력해 주세요.",
+    );
+  });
+
+  it("그 밖의 문제는 메시지를 그대로 알려준다", () => {
+    renderOverlay({
+      problem: {
+        about: "listening",
+        message: "마이크 장치를 찾을 수 없습니다.",
+      },
+    });
+
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      /^마이크 장치를 찾을 수 없습니다\.$/,
     );
   });
 

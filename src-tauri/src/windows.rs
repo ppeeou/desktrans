@@ -5,6 +5,7 @@
 
 use tauri::{AppHandle, Manager, WindowEvent};
 
+pub const OVERLAY_WINDOW: &str = "overlay";
 pub const SETTINGS_WINDOW: &str = "settings";
 pub const SUMMARY_WINDOW: &str = "summary";
 
@@ -13,6 +14,22 @@ pub fn show(app: &AppHandle, window_label: &str) -> tauri::Result<()> {
     if let Some(window) = app.get_webview_window(window_label) {
         window.show()?;
         window.set_focus()?;
+    }
+    Ok(())
+}
+
+/// 창을 보여주되 앞으로 가져오지는 않는다.
+/// 자막 창처럼, 사용자가 쓰고 있는 다른 앱(회의, 영상)의 입력을 가로채면 안 되는 창에 쓴다.
+pub fn show_without_focus(app: &AppHandle, window_label: &str) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(window_label) {
+        window.show()?;
+    }
+    Ok(())
+}
+
+pub fn hide(app: &AppHandle, window_label: &str) -> tauri::Result<()> {
+    if let Some(window) = app.get_webview_window(window_label) {
+        window.hide()?;
     }
     Ok(())
 }

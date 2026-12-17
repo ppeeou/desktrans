@@ -1,4 +1,4 @@
-# desktrans
+# Desktrans
 
 회의나 영상에서 들리는 영어를 실시간으로 한국어 자막으로 보여주고, 끝나면 회의록과 요약을 남기는 데스크톱 앱입니다. macOS와 Windows에서 동작합니다.
 
@@ -14,13 +14,13 @@
 
 | 운영체제 | 파일 |
 |---|---|
-| Mac (Apple Silicon) | `desktrans_x.y.z_aarch64.dmg` |
-| Mac (Intel) | `desktrans_x.y.z_x64.dmg` |
-| Windows | `desktrans_x.y.z_x64-setup.exe` |
+| Mac (Apple Silicon) | `Desktrans_x.y.z_aarch64.dmg` |
+| Mac (Intel) | `Desktrans_x.y.z_x64.dmg` |
+| Windows | `Desktrans_x.y.z_x64-setup.exe` |
 
 이 앱은 Apple·Microsoft의 개발자 서명 없이 배포되므로 처음 실행할 때 경고가 뜹니다.
 
-- **Mac**: 앱을 응용 프로그램 폴더로 옮긴 뒤 한 번 실행하면 "열 수 없습니다"라는 경고가 뜹니다. **시스템 설정 → 개인정보 보호 및 보안**에서 아래쪽의 **그래도 열기**를 누르세요. 또는 터미널에서 `xattr -cr /Applications/desktrans.app`을 실행합니다.
+- **Mac**: 앱을 응용 프로그램 폴더로 옮긴 뒤 한 번 실행하면 "열 수 없습니다"라는 경고가 뜹니다. **시스템 설정 → 개인정보 보호 및 보안**에서 아래쪽의 **그래도 열기**를 누르세요. 또는 터미널에서 `xattr -cr /Applications/Desktrans.app`을 실행합니다.
 - **Windows**: "Windows의 PC 보호" 창에서 **추가 정보 → 실행**을 누릅니다.
 
 macOS는 14.6 이상이 필요합니다.
@@ -166,3 +166,7 @@ src/                  화면 (React)
    git push origin v0.2.0
    ```
 3. [릴리스 워크플로](.github/workflows/release.yml)가 테스트를 돌린 뒤 Mac·Windows용 설치 파일을 만들어 Release에 올립니다. 설치된 앱은 다음에 켤 때, 또는 트레이의 **업데이트 확인**을 누를 때 새 버전을 알려줍니다.
+
+## 라이선스
+
+[MIT](LICENSE)

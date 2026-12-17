@@ -75,5 +75,5 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         // 앱을 시작조차 못 한 경우이므로 원인을 보여주고 끝내는 것 말고는 할 일이 없다.
-        .expect("desktrans를 시작할 수 없습니다");
+        .expect("Desktrans를 시작할 수 없습니다");
 }

@@ -16,10 +16,10 @@ jobs:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # mise.toml에 적힌 버전의 Node, pnpm, Rust, cmake를 설치한다.
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v5
       - uses: Swatinem/rust-cache@v2
 
       - run: pnpm install --frozen-lockfile

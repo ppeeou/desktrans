@@ -33,7 +33,7 @@ jobs:
             target: x86_64-pc-windows-msvc
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # 앱 버전은 src-tauri/Cargo.toml에 적힌 것이 쓰인다. 태그와 다르면 업데이트가 꼬인다.
       - name: 태그와 앱 버전이 같은지 확인
@@ -46,7 +46,7 @@ jobs:
           fi
 
       # mise.toml에 적힌 버전의 Node, pnpm, Rust, cmake를 설치한다.
-      - uses: jdx/mise-action@v2
+      - uses: jdx/mise-action@v5
       - run: rustup target add ${{ matrix.target }}
       - uses: Swatinem/rust-cache@v2
         with:
@@ -54,7 +54,7 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
-      - uses: tauri-apps/tauri-action@v0
+      - uses: tauri-apps/tauri-action@v1
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}

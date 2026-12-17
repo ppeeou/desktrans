@@ -12,7 +12,7 @@ use tauri_plugin_updater::UpdaterExt;
 
 use crate::listening::MeetingSwitch;
 
-const DIALOG_TITLE: &str = "desktrans 업데이트";
+const DIALOG_TITLE: &str = "Desktrans 업데이트";
 
 /// 무엇 때문에 업데이트를 확인하는지. 결과를 얼마나 알릴지가 달라진다.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

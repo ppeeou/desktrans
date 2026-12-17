@@ -129,9 +129,9 @@ fn is_recording(status: &ListeningStatus) -> bool {
 
 fn tooltip_for(status: &ListeningStatus) -> &'static str {
     if is_recording(status) {
-        "desktrans — 번역 중"
+        "Desktrans — 번역 중"
     } else {
-        "desktrans"
+        "Desktrans"
     }
 }
 
@@ -208,7 +208,7 @@ mod tests {
 
     #[test]
     fn the_tooltip_says_when_translation_is_running() {
-        assert_eq!(tooltip_for(&ListeningStatus::On), "desktrans — 번역 중");
-        assert_eq!(tooltip_for(&ListeningStatus::Off), "desktrans");
+        assert_eq!(tooltip_for(&ListeningStatus::On), "Desktrans — 번역 중");
+        assert_eq!(tooltip_for(&ListeningStatus::Off), "Desktrans");
     }
 }

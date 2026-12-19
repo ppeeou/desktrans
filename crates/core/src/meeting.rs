@@ -309,6 +309,7 @@ mod tests {
             transcription_options: TranscriptionOptions {
                 skip_microphone_echo: false,
                 interim_every: None,
+                report_lag: false,
             },
             translator: Box::new(translator),
             store: Arc::new(store.clone()),
@@ -593,6 +594,7 @@ mod tests {
             transcription_options: TranscriptionOptions {
                 skip_microphone_echo: false,
                 interim_every: None,
+                report_lag: false,
             },
             translator: Box::new(FakeLlm::replying(&[])),
             store: Arc::new(store.clone()),

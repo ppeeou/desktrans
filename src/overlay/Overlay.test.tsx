@@ -13,6 +13,7 @@ function renderOverlay(changes: Partial<OverlayProps> = {}) {
     captions: [],
     interim: {},
     problem: null,
+    isFallingBehind: false,
     appearance: { fontSizePx: 30, backgroundOpacity: 0.5 },
     onToggle: vi.fn(),
     onDragStart: vi.fn(),
@@ -167,6 +168,20 @@ describe("Overlay", () => {
     expect(screen.getByRole("alert")).toHaveTextContent(
       /^마이크 장치를 찾을 수 없습니다\.$/,
     );
+  });
+
+  it("받아쓰기가 뒤처지면 더 가벼운 모델을 권한다", () => {
+    renderOverlay({ status: { kind: "on" }, isFallingBehind: true });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "더 가벼운 음성 인식 모델을 골라 보세요.",
+    );
+  });
+
+  it("받아쓰기가 제때 되고 있으면 지연 안내를 보여주지 않는다", () => {
+    renderOverlay({ status: { kind: "on" } });
+
+    expect(screen.queryByRole("status")).not.toBeInTheDocument();
   });
 
   it("설정한 글자 크기와 배경 불투명도를 적용한다", () => {

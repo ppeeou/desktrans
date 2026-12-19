@@ -16,6 +16,8 @@
 //! - **말이 끝났을 때**: 발화 전체를 마지막으로 받아써서 남은 부분을 모두 내보낸다.
 //!
 //! 절 단위로 나간 것은 문장이 끝나면 한 문장으로 합친다(`sentence_merger` 참고).
+//!
+//! 받아쓰기가 느려 소리가 계속 밀리면 그 사실도 알린다(`lag_monitor` 참고).
 
 use std::sync::mpsc::{self, Receiver};
 use std::thread::{self, JoinHandle};
@@ -25,6 +27,7 @@ use crate::audio::mono16k::{ChunkConverter, TARGET_SAMPLE_RATE};
 use crate::audio::{AudioChunk, AudioOrigin};
 use crate::clause_committer::{Clause, ClauseCommitter};
 use crate::echo_filter::EchoFilter;
+use crate::lag_monitor::{LagMonitor, PaceChange};
 use crate::ports::{
     AudioError, AudioSource, Language, RunningCapture, SpeechDetector, TranscribeError, Transcriber,
 };
@@ -61,6 +64,10 @@ pub enum TranscriptionEvent {
         origin: AudioOrigin,
         error: TranscribeError,
     },
+    /// 받아쓰기가 소리를 따라가지 못해 자막이 늦어지고 있다.
+    FallingBehind,
+    /// 다시 소리를 따라가고 있다. 앞선 `FallingBehind`를 거둔다.
+    CaughtUp,
 }
 
 /// 받아쓰기 방식에 관한 선택.
@@ -70,6 +77,9 @@ pub struct TranscriptionOptions {
     pub skip_microphone_echo: bool,
     /// 말하는 도중에 얼마마다 중간 받아쓰기를 할지. `None`이면 말이 끝났을 때만 받아쓴다.
     pub interim_every: Option<Duration>,
+    /// 받아쓰기가 소리를 따라가지 못하면 알릴지.
+    /// 실제 시간을 재므로, 소리를 한꺼번에 밀어 넣는 테스트에서는 끈다.
+    pub report_lag: bool,
 }
 
 /// 진행 중인 실시간 받아쓰기.
@@ -97,7 +107,11 @@ impl LiveTranscription {
             let sender = chunk_sender.clone();
             captures.push(source.start(Box::new(move |chunk| {
                 // 작업 스레드가 이미 끝났다면 보낼 곳이 없다. 버려도 된다.
-                let _ = sender.send((origin, chunk));
+                let _ = sender.send(Arrival {
+                    origin,
+                    chunk,
+                    at: Instant::now(),
+                });
             }))?);
             tracks.push(Track::new(origin, new_detector()));
         }
@@ -111,6 +125,7 @@ impl LiveTranscription {
             utterances_heard: 0,
             echo_filter: options.skip_microphone_echo.then(EchoFilter::default),
             interim_step: options.interim_every.map(samples_in),
+            lag: options.report_lag.then(LagMonitor::default),
         };
         let worker = thread::Builder::new()
             .name("transcription".into())
@@ -127,6 +142,14 @@ impl LiveTranscription {
         // 작업 스레드가 패닉했더라도 여기서 할 수 있는 일은 없다. 이미 내보낸 발화는 유효하다.
         let _ = self.worker.join();
     }
+}
+
+/// 캡처 스레드가 작업 스레드에 넘기는 소리 조각.
+struct Arrival {
+    origin: AudioOrigin,
+    chunk: AudioChunk,
+    /// 조각이 도착한 때. 처리되기까지 얼마나 기다렸는지 재는 데 쓴다.
+    at: Instant,
 }
 
 /// 소스 하나의 소리가 글이 되기까지의 상태.
@@ -167,15 +190,30 @@ struct Worker {
     echo_filter: Option<EchoFilter>,
     /// 중간 받아쓰기의 간격(샘플 수). 중간 받아쓰기를 하지 않으면 없다.
     interim_step: Option<usize>,
+    /// 소리를 따라가지 못하면 알리기로 한 경우에만 있다.
+    lag: Option<LagMonitor>,
 }
 
 impl Worker {
-    fn run(mut self, chunks: Receiver<(AudioOrigin, AudioChunk)>) {
+    fn run(mut self, arrivals: Receiver<Arrival>) {
         // 모든 캡처가 멈춰 채널이 닫히면 반복이 끝난다.
-        for (origin, chunk) in chunks {
-            self.hear(origin, &chunk);
+        for arrival in arrivals {
+            self.notice_lag(arrival.at.elapsed(), &arrival.chunk);
+            self.hear(arrival.origin, &arrival.chunk);
         }
         self.finish_speech_in_progress();
+    }
+
+    /// 방금 꺼낸 조각이 얼마나 기다렸는지 보고, 뒤처지기 시작했거나 따라잡았으면 알린다.
+    fn notice_lag(&mut self, waited: Duration, chunk: &AudioChunk) {
+        let Some(lag) = &mut self.lag else {
+            return;
+        };
+        match lag.observe(waited, chunk.duration()) {
+            Some(PaceChange::FellBehind) => (self.on_event)(TranscriptionEvent::FallingBehind),
+            Some(PaceChange::CaughtUp) => (self.on_event)(TranscriptionEvent::CaughtUp),
+            None => {}
+        }
     }
 
     fn hear(&mut self, origin: AudioOrigin, chunk: &AudioChunk) {
@@ -431,15 +469,18 @@ mod tests {
     const KEEP_EVERYTHING: TranscriptionOptions = TranscriptionOptions {
         skip_microphone_echo: false,
         interim_every: None,
+        report_lag: false,
     };
     const SKIP_ECHO: TranscriptionOptions = TranscriptionOptions {
         skip_microphone_echo: true,
         interim_every: None,
+        report_lag: false,
     };
     /// 말하는 도중에도 1초마다 받아쓰는 방식.
     const STREAMING: TranscriptionOptions = TranscriptionOptions {
         skip_microphone_echo: true,
         interim_every: Some(Duration::from_secs(1)),
+        report_lag: false,
     };
 
     fn interim(origin: AudioOrigin, text: &str) -> TranscriptionEvent {
@@ -828,6 +869,23 @@ mod tests {
             events,
             [heard(1, AudioOrigin::SystemAudio, "Real words.", 4800)]
         );
+    }
+
+    #[test]
+    fn sound_handled_right_away_is_never_reported_as_falling_behind() {
+        let audio = source(vec![speech(1.0), silence(1.5), speech(1.0), silence(1.5)]);
+        let watching_lag = TranscriptionOptions {
+            report_lag: true,
+            ..KEEP_EVERYTHING
+        };
+
+        let events = transcribe_all_with(
+            vec![(AudioOrigin::SystemAudio, audio)],
+            FakeTranscriber::saying(&["First.", "Second."]),
+            watching_lag,
+        );
+
+        assert!(!events.contains(&TranscriptionEvent::FallingBehind));
     }
 
     #[test]

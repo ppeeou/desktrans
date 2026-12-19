@@ -11,6 +11,8 @@ use std::path::PathBuf;
 use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
+use crate::web_address::{self, AddressProblem, Encryption};
+
 /// 자막 글자 크기의 허용 범위(px).
 pub const FONT_SIZE_RANGE_PX: std::ops::RangeInclusive<u32> = 12..=72;
 
@@ -19,10 +21,16 @@ pub const FONT_SIZE_RANGE_PX: std::ops::RangeInclusive<u32> = 12..=72;
 pub struct Settings {
     pub audio: AudioSettings,
     pub whisper_model: WhisperModel,
+    /// 음성 인식 모델을 내려받을 곳. 비어 있으면 기본 배포처(Hugging Face)에서 받는다.
+    /// 거기에 접속할 수 없는 사내망에서 미러를 가리키는 데 쓴다.
+    pub whisper_download_url: String,
     /// 영어 발화를 한국어로 옮길 모델. 자막에 바로 쓰이므로 빠를수록 좋다.
     pub translation: LlmChoice,
     /// 회의가 끝난 뒤 요약을 쓸 모델. 한 번만 쓰이므로 느려도 품질이 좋은 편이 낫다.
     pub summary: LlmChoice,
+    /// Claude API 주소. 비어 있으면 Anthropic에 직접 연결한다.
+    /// 사내 게이트웨이를 거쳐야 하는 환경에서 그 주소를 넣는다.
+    pub claude_base_url: String,
     /// Ollama 서버 주소. 번역이나 요약에 Ollama를 고른 경우에만 쓴다.
     pub ollama_url: String,
     /// 회의 폴더가 만들어질 위치. `None`이면 `문서/desktrans`를 쓴다.
@@ -35,8 +43,10 @@ impl Default for Settings {
         Self {
             audio: AudioSettings::default(),
             whisper_model: WhisperModel::default(),
+            whisper_download_url: String::new(),
             translation: LlmChoice::default(),
             summary: LlmChoice::default(),
+            claude_base_url: String::new(),
             ollama_url: crate::llm::ollama::DEFAULT_URL.to_string(),
             output_dir: None,
             overlay: OverlaySettings::default(),
@@ -104,6 +114,9 @@ pub enum WhisperModel {
 }
 
 impl WhisperModel {
+    /// 고를 수 있는 모든 모델. 가벼운 것부터.
+    pub const ALL: [Self; 3] = [Self::Base, Self::Small, Self::LargeV3Turbo];
+
     /// 모델 파일의 이름. whisper.cpp가 배포하는 파일 이름과 같다.
     pub fn file_name(self) -> &'static str {
         match self {
@@ -111,6 +124,15 @@ impl WhisperModel {
             Self::Small => "ggml-small.bin",
             // q5_0은 용량을 1/3로 줄인 버전이다. 정확도 차이는 거의 없다.
             Self::LargeV3Turbo => "ggml-large-v3-turbo-q5_0.bin",
+        }
+    }
+
+    /// 내려받을 파일의 크기(바이트). 받기 전에 용량을 알려주는 데 쓴다.
+    pub fn download_bytes(self) -> u64 {
+        match self {
+            Self::Base => 147_951_465,
+            Self::Small => 487_601_967,
+            Self::LargeV3Turbo => 574_041_195,
         }
     }
 }
@@ -156,6 +178,10 @@ pub enum SettingsError {
     NoModelChosen,
     #[error("Ollama를 쓰려면 Ollama 주소를 입력해 주세요.")]
     NoOllamaUrl,
+    #[error("Claude API 주소를 쓸 수 없습니다. {0}")]
+    InvalidClaudeUrl(AddressProblem),
+    #[error("음성 인식 모델을 내려받을 주소를 쓸 수 없습니다. {0}")]
+    InvalidWhisperDownloadUrl(AddressProblem),
 }
 
 impl Settings {
@@ -182,6 +208,16 @@ impl Settings {
             .any(|choice| choice.provider == LlmProvider::Ollama);
         if uses_ollama && self.ollama_url.trim().is_empty() {
             return Err(SettingsError::NoOllamaUrl);
+        }
+        // 두 주소는 비워 두면 기본값을 쓴다. 적어 넣은 경우에만 검사한다.
+        if !self.claude_base_url.trim().is_empty() {
+            // API 키를 함께 보내는 주소라 암호화되지 않은 연결은 받지 않는다.
+            web_address::check(&self.claude_base_url, Encryption::Required)
+                .map_err(SettingsError::InvalidClaudeUrl)?;
+        }
+        if !self.whisper_download_url.trim().is_empty() {
+            web_address::check(&self.whisper_download_url, Encryption::Optional)
+                .map_err(SettingsError::InvalidWhisperDownloadUrl)?;
         }
         Ok(())
     }
@@ -290,6 +326,87 @@ mod tests {
 
         settings.translation.provider = LlmProvider::Ollama;
         assert_eq!(settings.validate(), Err(SettingsError::NoOllamaUrl));
+    }
+
+    #[test]
+    fn addresses_are_empty_by_default_so_old_settings_files_keep_working() {
+        let old_file = r#"{ "ollamaUrl": "http://localhost:11434" }"#;
+
+        let settings: Settings = serde_json::from_str(old_file).unwrap();
+
+        assert_eq!(settings.claude_base_url, "");
+        assert_eq!(settings.whisper_download_url, "");
+        assert_eq!(settings.validate(), Ok(()));
+    }
+
+    #[test]
+    fn a_gateway_address_with_a_path_is_accepted_for_claude() {
+        let settings = Settings {
+            claude_base_url: "https://llm-gateway.example.com/claude-code/v2".into(),
+            ..Settings::default()
+        };
+
+        assert_eq!(settings.validate(), Ok(()));
+        let json = serde_json::to_value(&settings).unwrap();
+        assert_eq!(
+            json["claudeBaseUrl"],
+            "https://llm-gateway.example.com/claude-code/v2"
+        );
+    }
+
+    #[test]
+    fn rejects_a_claude_address_that_would_send_the_key_unencrypted() {
+        let settings = Settings {
+            claude_base_url: "http://llm-gateway.example.com".into(),
+            ..Settings::default()
+        };
+
+        assert_eq!(
+            settings.validate(),
+            Err(SettingsError::InvalidClaudeUrl(
+                AddressProblem::NotEncrypted
+            ))
+        );
+    }
+
+    #[test]
+    fn rejects_a_claude_address_that_is_not_an_address() {
+        let settings = Settings {
+            claude_base_url: "llm-gateway.example.com".into(),
+            ..Settings::default()
+        };
+
+        assert_eq!(
+            settings.validate(),
+            Err(SettingsError::InvalidClaudeUrl(
+                AddressProblem::NotAnAddress
+            ))
+        );
+    }
+
+    #[test]
+    fn a_model_mirror_may_use_plain_http_but_must_be_an_address() {
+        let mut settings = Settings {
+            whisper_download_url: "http://mirror.example.com/whisper".into(),
+            ..Settings::default()
+        };
+        assert_eq!(settings.validate(), Ok(()));
+
+        settings.whisper_download_url = "mirror".into();
+        assert_eq!(
+            settings.validate(),
+            Err(SettingsError::InvalidWhisperDownloadUrl(
+                AddressProblem::NotAnAddress
+            ))
+        );
+    }
+
+    #[test]
+    fn every_model_has_a_file_name_and_a_size() {
+        for model in WhisperModel::ALL {
+            assert!(model.file_name().starts_with("ggml-"), "{model:?}");
+            assert!(model.download_bytes() > 100_000_000, "{model:?}");
+        }
     }
 
     #[test]

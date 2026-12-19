@@ -5,6 +5,7 @@
 //!   장치나 권한 없이, 매번 같은 입력을 쓸 수 있다.
 //! - `--listen`: 실행하자마자 번역을 켠다.
 //! - `--stop-after <초>`: `--listen`으로 켠 번역을 그 시간 뒤에 끈다(요약까지 진행된다).
+//! - `--settings`: 실행하자마자 설정 창을 연다. 트레이 메뉴를 누르지 않고 설정 화면을 확인한다.
 
 use std::path::PathBuf;
 use std::time::Duration;
@@ -12,12 +13,14 @@ use std::time::Duration;
 const INPUT_WAV_FLAG: &str = "--input-wav";
 const LISTEN_FLAG: &str = "--listen";
 const STOP_AFTER_FLAG: &str = "--stop-after";
+const SETTINGS_FLAG: &str = "--settings";
 
 #[derive(Debug, Default, PartialEq)]
 pub struct LaunchOptions {
     pub input_wav: Option<PathBuf>,
     pub listen_on_launch: bool,
     pub stop_after: Option<Duration>,
+    pub show_settings_on_launch: bool,
 }
 
 impl LaunchOptions {
@@ -29,6 +32,7 @@ impl LaunchOptions {
             match arg.as_str() {
                 INPUT_WAV_FLAG => options.input_wav = args.next().map(PathBuf::from),
                 LISTEN_FLAG => options.listen_on_launch = true,
+                SETTINGS_FLAG => options.show_settings_on_launch = true,
                 STOP_AFTER_FLAG => {
                     options.stop_after = args
                         .next()
@@ -74,6 +78,12 @@ mod tests {
     fn the_listen_flag_turns_translation_on_at_launch() {
         assert!(parse(&["desktrans", "--listen"]).listen_on_launch);
         assert!(!parse(&["desktrans"]).listen_on_launch);
+    }
+
+    #[test]
+    fn the_settings_flag_opens_the_settings_window_at_launch() {
+        assert!(parse(&["desktrans", "--settings"]).show_settings_on_launch);
+        assert!(!parse(&["desktrans"]).show_settings_on_launch);
     }
 
     #[test]

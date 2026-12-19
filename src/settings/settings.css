@@ -68,6 +68,37 @@
   opacity: 0.75;
 }
 
+.settings__model {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* 모델 이름 아래에, 파일의 상태와 그 파일에 할 수 있는 일을 한 줄로 둔다. */
+.settings__model-file {
+  padding-left: 24px;
+  opacity: 0.85;
+
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.settings__model-file span {
+  flex: 1;
+  min-width: 12em;
+}
+
+.settings__badge {
+  margin-left: 8px;
+  padding: 1px 8px;
+  border: 1px solid currentColor;
+  border-radius: 999px;
+  font-size: 0.85em;
+  color: #2a8a4a;
+}
+
 .settings__level {
   display: flex;
   align-items: center;

@@ -63,6 +63,11 @@
   font-style: italic;
 }
 
+.overlay__warning {
+  font-size: 0.6em;
+  color: #ffd27a;
+}
+
 .overlay__error {
   font-size: 0.6em;
   color: #ff8a8a;

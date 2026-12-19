@@ -53,6 +53,7 @@ describe("overlayReducer", () => {
       captions: [],
       interim: {},
       problem: null,
+      isFallingBehind: false,
     });
   });
 
@@ -351,6 +352,29 @@ describe("overlayReducer", () => {
       });
 
       expect(state.problem?.about).toBe("listening");
+    });
+  });
+
+  describe("받아쓰기 지연 알림", () => {
+    const fellBehind: OverlayEvent = { type: "paceChanged", isBehind: true };
+    const caughtUp: OverlayEvent = { type: "paceChanged", isBehind: false };
+
+    it("받아쓰기가 뒤처지면 알리고, 자막이 이어져도 알림은 남는다", () => {
+      const state = after(turnedOn, fellBehind, heard(1, "Hello."));
+
+      expect(state.isFallingBehind).toBe(true);
+    });
+
+    it("다시 따라잡으면 알림을 거둔다", () => {
+      const state = after(turnedOn, fellBehind, caughtUp);
+
+      expect(state.isFallingBehind).toBe(false);
+    });
+
+    it("번역을 끄면 알림을 거둔다", () => {
+      const state = after(turnedOn, fellBehind, turnedOff);
+
+      expect(state.isFallingBehind).toBe(false);
     });
   });
 });

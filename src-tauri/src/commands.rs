@@ -3,11 +3,11 @@
 //! 여기에는 로직을 두지 않는다. `AppState`의 메서드를 호출하고, 결과를 화면에
 //! 전달하기 좋은 형태(오류는 한국어 문자열)로 바꾸는 일만 한다.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use desktrans_core::audio::AudioOrigin;
 use desktrans_core::llm::claude;
-use desktrans_core::settings::{LlmProvider, Settings};
+use desktrans_core::settings::{LlmProvider, Settings, WhisperModel};
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_plugin_opener::OpenerExt;
@@ -16,6 +16,7 @@ use crate::adapters;
 use crate::app_state::AppState;
 use crate::launch_options::LaunchOptions;
 use crate::listening::{self, FinishedMeeting, ListeningStatus, Remembered};
+use crate::whisper_models::{self, Library, WhisperModels};
 
 /// 설정이 바뀌면 모든 창에 보내는 이벤트 이름. 프런트엔드의 `lib/ipc.ts`와 맞춘다.
 pub const SETTINGS_CHANGED_EVENT: &str = "settings-changed";
@@ -151,6 +152,60 @@ pub fn has_claude_api_key() -> bool {
 #[tauri::command]
 pub fn set_claude_api_key(key: String) -> Result<(), String> {
     adapters::keychain::store_claude_api_key(&key)
+}
+
+/// 음성 인식 모델마다 받아 두었는지, 얼마나 큰지와, 지금 번역에 쓰이는 모델.
+#[tauri::command]
+pub fn list_whisper_models(models: State<'_, WhisperModels>) -> Library {
+    models.library()
+}
+
+/// 모델을 미리 내려받는다. 이미 있으면 아무것도 하지 않는다. 진행 상황은 이벤트로 전달된다.
+#[tauri::command]
+pub async fn download_whisper_model(app: AppHandle, model: WhisperModel) -> Result<(), String> {
+    whisper_models::prepare(&app, model, |_| {})
+        .await
+        .map(|_| ())
+}
+
+#[tauri::command]
+pub fn delete_whisper_model(
+    app: AppHandle,
+    models: State<'_, WhisperModels>,
+    model: WhisperModel,
+) -> Result<(), String> {
+    let result = models.delete(model);
+    whisper_models::announce_change(&app);
+    result
+}
+
+/// 사용자가 따로 구한 모델 파일(`path`)을 `model`로 쓸 수 있게 가져온다.
+#[tauri::command]
+pub async fn import_whisper_model(
+    app: AppHandle,
+    model: WhisperModel,
+    path: PathBuf,
+) -> Result<(), String> {
+    let app_for_copy = app.clone();
+    // 수백 MB를 복사하는 동안 화면이 멈추지 않도록 별도 스레드에서 한다.
+    let result = tauri::async_runtime::spawn_blocking(move || {
+        app_for_copy.state::<WhisperModels>().import(model, &path)
+    })
+    .await
+    .map_err(|error| error.to_string());
+    whisper_models::announce_change(&app);
+    result?
+}
+
+/// 모델 파일들이 있는 폴더를 파일 탐색기에서 연다.
+#[tauri::command]
+pub fn open_whisper_model_folder(
+    app: AppHandle,
+    models: State<'_, WhisperModels>,
+) -> Result<(), String> {
+    // 아직 받은 모델이 없으면 폴더도 없다. 빈 폴더라도 열어 위치를 알려준다.
+    std::fs::create_dir_all(models.folder()).map_err(|error| error.to_string())?;
+    open_folder(&app, models.folder())
 }
 
 /// 설정 창이 숨겨질 때 부른다. 보이지 않는 창이 마이크를 계속 쥐고 있지 않게 한다.

@@ -17,7 +17,7 @@ use std::path::Path;
 
 use desktrans_core::audio::AudioOrigin;
 use desktrans_core::ports::{AudioSource, Llm};
-use desktrans_core::settings::{AudioSettings, LlmChoice, LlmProvider};
+use desktrans_core::settings::{AudioSettings, LlmChoice, LlmProvider, Settings};
 
 use audio_device::DeviceAudioSource;
 use audio_wav::WavFileSource;
@@ -51,15 +51,18 @@ pub fn audio_sources(
         .collect()
 }
 
-/// 설정에서 고른 서비스와 모델로 언어 모델을 준비한다.
-pub fn llm_for(choice: &LlmChoice, ollama_url: &str) -> Box<dyn Llm> {
+/// 고른 서비스와 모델(`choice`)로 언어 모델을 준비한다.
+/// 서비스에 연결할 주소는 `settings`에서 가져온다.
+pub fn llm_for(choice: &LlmChoice, settings: &Settings) -> Box<dyn Llm> {
     match choice.provider {
         LlmProvider::Claude => Box::new(ClaudeLlm::new(
             keychain::claude_api_key(),
             choice.model.clone(),
+            &settings.claude_base_url,
         )),
-        LlmProvider::Ollama => {
-            Box::new(OllamaLlm::new(ollama_url.to_string(), choice.model.clone()))
-        }
+        LlmProvider::Ollama => Box::new(OllamaLlm::new(
+            settings.ollama_url.clone(),
+            choice.model.clone(),
+        )),
     }
 }

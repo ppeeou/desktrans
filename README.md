@@ -31,10 +31,39 @@ macOS는 14.6 이상이 필요합니다.
 2. 트레이 아이콘 → **설정**에서 번역·요약에 쓸 모델을 고릅니다. 고른 값은 바로 저장됩니다.
    - **Claude**를 쓰려면 [Claude Console](https://platform.claude.com/)에서 만든 API 키를 입력합니다. 키는 이 PC의 보안 저장소(키체인)에만 보관됩니다.
    - **Ollama**를 쓰려면 [Ollama](https://ollama.com/)를 설치하고 모델을 하나 받아 둡니다.
+   - 모델 목록에 없는 이름은 목록 맨 아래의 **직접 입력…**으로 적을 수 있습니다.
 3. 설정의 **입력 확인**으로 소리가 잡히는지 볼 수 있습니다. 처음에는 macOS가 마이크와 시스템 오디오 권한을 묻습니다.
-4. 트레이 아이콘 → **번역 시작 (자막 창 열기)**를 누르면 반투명한 자막 창이 뜨고 바로 받아쓰기가 시작됩니다. 자막 창은 끌어서 옮길 수 있습니다. 처음 한 번은 음성 인식 모델(약 570MB)을 내려받습니다.
+4. 트레이 아이콘 → **번역 시작 (자막 창 열기)**를 누르면 반투명한 자막 창이 뜨고 바로 받아쓰기가 시작됩니다. 자막 창은 끌어서 옮길 수 있습니다. 고른 음성 인식 모델을 아직 받지 않았다면 이때 내려받습니다(설정에서 미리 받아 둘 수도 있습니다).
 5. 번역 중에는 트레이 아이콘에 **빨간 점**이 붙습니다.
 6. 트레이의 **번역 끝내기**나 자막 창의 **끄기**를 누르면 회의록이 정리되고, 자막 창이 닫히며 요약 창이 뜹니다. 파일은 `문서/desktrans` 아래에 저장됩니다(설정에서 변경 가능).
+
+### 음성 인식 모델
+
+설정의 **음성 인식 모델**에서 모델마다 받아 두었는지와 크기를 볼 수 있습니다.
+
+| 모델 | 크기 | 특징 |
+|---|---|---|
+| base | 148MB | 가장 빠름, 정확도 낮음 |
+| small | 488MB | 균형 (Apple Silicon이 아닌 PC의 기본값) |
+| large-v3-turbo | 574MB | 가장 정확함, 느린 PC에는 무거움 (Apple Silicon의 기본값) |
+
+- **내려받기**로 미리 받아 두고, **삭제**로 지웁니다. 지금 번역에 쓰이는 모델에는 **사용 중**이 붙으며, 번역을 끄기 전에는 지울 수 없습니다.
+- 모델을 바꾸면 번역을 껐다 켠 뒤부터 새 모델이 쓰입니다.
+- 자막 창에 **음성 인식이 말을 따라가지 못해 자막이 늦어지고 있습니다**가 보이면 모델이 PC에 비해 무거운 것입니다. 더 가벼운 모델을 고르세요.
+- 모델은 기본으로 Hugging Face(`huggingface.co/ggerganov/whisper.cpp`)에서 받습니다. 사내망처럼 거기에 접속할 수 없는 곳에서는 둘 중 하나를 하세요.
+  - **모델을 내려받는 주소**에 같은 이름의 파일(`ggml-base.bin` 등)을 둔 다른 주소를 넣습니다.
+  - 다른 경로로 받은 파일을 **파일에서 가져오기**로 넣습니다. 파일은 앱의 모델 폴더로 복사됩니다(**모델 폴더 열기**로 위치를 볼 수 있습니다).
+
+### 사내 게이트웨이로 Claude 쓰기
+
+`api.anthropic.com`에 직접 연결할 수 없고 사내 LLM 게이트웨이를 거쳐야 한다면, 설정의 **Claude API 주소**에 게이트웨이 주소를 넣습니다. 비워 두면 Anthropic에 직접 연결합니다.
+
+- 게이트웨이가 알려 준 주소를 **경로까지 그대로** 넣습니다. 예: `https://llm-gateway.example.com/claude-code/v2`. Claude Code에서 `ANTHROPIC_BASE_URL`로 쓰는 값과 같습니다.
+- 앱은 그 뒤에 `/v1/messages`를 붙여 요청합니다. 위 예라면 `https://llm-gateway.example.com/claude-code/v2/v1/messages`입니다.
+- **Claude API 키**에는 게이트웨이가 발급한 키를 넣습니다.
+- 주소는 `https://`로 시작해야 합니다. API 키를 함께 보내기 때문입니다. 이 PC에서 도는 게이트웨이(`http://localhost:…`)만 예외입니다.
+- 게이트웨이가 모델을 다른 이름으로 부르면 모델 목록의 **직접 입력…**으로 그 이름을 적습니다.
+- 연결이 안 되면 자막 창의 오류 끝에 **(요청 주소: …)**가 붙습니다. 실제로 어디로 요청했는지 확인하세요. 경로 없이 도메인만 넣으면 게이트웨이가 키를 거절하는 경우가 많습니다.
 
 ### 자막 읽는 법
 
@@ -93,6 +122,9 @@ cargo test -p desktrans hardware_tests -- --ignored --nocapture
 # 실제 Whisper 모델 (모델 파일과 16kHz 모노 영어 음성 WAV를 준비)
 DESKTRANS_TEST_MODEL=ggml-base.bin DESKTRANS_TEST_WAV=hello.wav \
   cargo test -p desktrans model_tests -- --ignored --nocapture
+
+# 실제 인터넷: 가장 작은 모델(148MB) 내려받기, 기본 주소로 Claude API에 닿는지
+cargo test -p desktrans -- --ignored the_smallest_real_model the_real_api_is_reached
 ```
 
 ### 손대지 않고 회의 하나 재현하기
@@ -106,6 +138,7 @@ pnpm tauri dev -- -- --input-wav meeting.wav --listen --stop-after 40
 - `--input-wav <파일>`: 장치 대신 이 파일을 재생 속도에 맞춰 흘려 넣습니다.
 - `--listen`: 실행하자마자 번역을 켭니다.
 - `--stop-after <초>`: 그 시간 뒤에 번역을 끕니다(요약까지 진행).
+- `--settings`: 실행하자마자 설정 창을 엽니다.
 
 Mac에서는 테스트용 음성을 이렇게 만들 수 있습니다.
 
@@ -128,6 +161,7 @@ crates/core/          순수 로직 (Tauri·오디오 장치·Whisper에 의존�
   sentence_merger.rs  절 단위로 나간 자막을 문장이 끝나면 하나로 합치기
   echo_filter.rs      마이크가 스피커 소리를 다시 잡은 것 가려내기
   pipeline.rs         실시간 받아쓰기
+  lag_monitor.rs      받아쓰기가 소리를 따라가는지 지켜보기
   translate.rs        번역 요청 만들기, 번역 대기열
   interpreter.rs      받아쓰기 + 번역
   meeting.rs          회의 한 번의 시작부터 마무리까지
@@ -135,11 +169,14 @@ crates/core/          순수 로직 (Tauri·오디오 장치·Whisper에 의존�
   transcript_md.rs    회의록·요약 마크다운
   folder_name.rs      회의 폴더 이름
   llm/                Claude·Ollama의 요청/응답 형식
+  web_address.rs      설정에 적는 서버 주소의 검사
+  whisper_files.rs    Whisper 모델 파일을 어디서 받는지, 받은 파일이 모델이 맞는지
   testing/            테스트용 가짜 구현
 src-tauri/            앱 껍데기와 어댑터
   adapters/           cpal(오디오), Whisper, Claude, Ollama, 파일, 키체인
   listening.rs        켜기/끄기 절차
   listening_switch.rs 켜짐/꺼짐 상태 전이
+  whisper_models.rs   음성 인식 모델 받기·지우기·가져오기
   updater.rs          업데이트 확인과 설치
 src/                  화면 (React)
   overlay/            자막 창

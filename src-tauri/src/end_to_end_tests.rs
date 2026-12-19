@@ -52,6 +52,7 @@ fn a_recorded_talk_becomes_a_transcript_of_whole_translated_sentences() {
         transcription_options: TranscriptionOptions {
             skip_microphone_echo: true,
             interim_every: Some(Duration::from_secs(1)),
+            report_lag: false,
         },
         translator: Box::new(new_llm()),
         store: Arc::new(FsMeetingStore::new(output.path().to_path_buf())),

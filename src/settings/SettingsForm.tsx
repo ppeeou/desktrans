@@ -9,16 +9,10 @@ import {
   FONT_SIZE_RANGE_PX,
   type LlmProvider,
   type Settings,
-  type WhisperModel,
 } from "../lib/settings";
 import { LlmChoiceField } from "./LlmChoiceField";
+import { WhisperModelField, type WhisperModelFiles } from "./WhisperModelField";
 import "./settings.css";
-
-const WHISPER_MODEL_LABELS: Record<WhisperModel, string> = {
-  base: "base — 가장 빠름, 정확도 낮음",
-  small: "small — 균형",
-  "large-v3-turbo": "large-v3-turbo — 가장 정확함, 느린 PC에는 무거움",
-};
 
 type SaveResult =
   { kind: "none" } | { kind: "saved" } | { kind: "failed"; message: string };
@@ -39,6 +33,8 @@ interface SettingsFormProps {
   onPickFolder: () => Promise<string | null>;
   /** 고를 수 있는 모델 이름들을 가져온다. 실패하면 보여줄 메시지로 reject한다. */
   loadModels: (provider: LlmProvider, ollamaUrl: string) => Promise<string[]>;
+  /** 음성 인식 모델 파일들의 상태와, 받기·지우기·가져오기 동작. */
+  whisperModelFiles: WhisperModelFiles;
 }
 
 export function SettingsForm({
@@ -46,6 +42,7 @@ export function SettingsForm({
   onSave,
   onPickFolder,
   loadModels,
+  whisperModelFiles,
 }: SettingsFormProps) {
   const [draft, setDraft] = useState(initialSettings);
   const [saveResult, setSaveResult] = useState<SaveResult>({ kind: "none" });
@@ -149,21 +146,15 @@ export function SettingsForm({
         </p>
       </fieldset>
 
-      <label className="settings__field">
-        음성 인식 모델
-        <select
-          value={draft.whisperModel}
-          onChange={(event) =>
-            edit({ whisperModel: event.target.value as WhisperModel })
-          }
-        >
-          {Object.entries(WHISPER_MODEL_LABELS).map(([model, label]) => (
-            <option key={model} value={model}>
-              {label}
-            </option>
-          ))}
-        </select>
-      </label>
+      <WhisperModelField
+        selected={draft.whisperModel}
+        onSelect={(whisperModel) => edit({ whisperModel })}
+        downloadUrl={draft.whisperDownloadUrl}
+        onDownloadUrlChange={(whisperDownloadUrl) =>
+          edit({ whisperDownloadUrl })
+        }
+        files={whisperModelFiles}
+      />
 
       <LlmChoiceField
         purpose="번역"
@@ -182,6 +173,24 @@ export function SettingsForm({
         loadModels={loadModels}
         onChange={editSummary}
       />
+
+      <label className="settings__field">
+        Claude API 주소
+        <input
+          type="text"
+          autoComplete="off"
+          spellCheck={false}
+          placeholder="비워 두면 https://api.anthropic.com 에 직접 연결합니다"
+          value={draft.claudeBaseUrl}
+          onChange={(event) => edit({ claudeBaseUrl: event.target.value })}
+        />
+      </label>
+      <p className="settings__hint">
+        사내 게이트웨이를 거쳐 Claude를 쓸 때만 입력합니다. 게이트웨이가 알려 준
+        주소를 경로까지 그대로 넣으세요(예:
+        https://gateway.example.com/claude/v2). 요청은 그 뒤에 /v1/messages를
+        붙여 보내며, API 키도 게이트웨이가 발급한 것을 씁니다.
+      </p>
 
       <label className="settings__field">
         Ollama 주소

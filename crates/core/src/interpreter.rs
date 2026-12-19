@@ -92,6 +92,7 @@ mod tests {
     const OPTIONS: TranscriptionOptions = TranscriptionOptions {
         skip_microphone_echo: false,
         interim_every: None,
+        report_lag: false,
     };
 
     /// 말 한마디씩이 들어 있는 소리. 마디 사이는 1.5초씩 쉰다.

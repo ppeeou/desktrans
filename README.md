@@ -123,6 +123,10 @@ cargo test -p desktrans hardware_tests -- --ignored --nocapture
 DESKTRANS_TEST_MODEL=ggml-base.bin DESKTRANS_TEST_WAV=hello.wav \
   cargo test -p desktrans model_tests -- --ignored --nocapture
 
+# 실제 Whisper 모델이 실제 속도로 들어오는 말을 따라가는지 (녹음 길이만큼 걸림)
+DESKTRANS_TEST_MODEL=ggml-base.bin DESKTRANS_TEST_ENGLISH_WAV=talk.wav \
+  cargo test -p desktrans a_talk_played_at_real_speed -- --ignored --nocapture
+
 # 실제 인터넷: 가장 작은 모델(148MB) 내려받기, 기본 주소로 Claude API에 닿는지
 cargo test -p desktrans -- --ignored the_smallest_real_model the_real_api_is_reached
 ```

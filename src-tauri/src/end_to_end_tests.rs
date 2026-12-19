@@ -107,6 +107,57 @@ fn a_recorded_talk_becomes_a_transcript_of_whole_translated_sentences() {
     assert_eq!(saved.summary_error, None);
 }
 
+/// 실제 속도로 들어오는 말을 실제 Whisper가 제때 받아쓰는지 본다.
+/// 고른 모델이 이 PC에서 실시간을 따라가는지 확인하는 데도 쓸 수 있다.
+#[test]
+#[ignore = "Whisper 모델과 영어 음성 WAV가 필요하다. 녹음 길이만큼 걸린다"]
+fn a_talk_played_at_real_speed_is_transcribed_without_falling_behind() {
+    use desktrans_core::pipeline::LiveTranscription;
+
+    let whisper_model = PathBuf::from(env::var("DESKTRANS_TEST_MODEL").unwrap());
+    let recording = PathBuf::from(env::var("DESKTRANS_TEST_ENGLISH_WAV").unwrap());
+    let length = {
+        let wav = hound::WavReader::open(&recording).unwrap();
+        Duration::from_secs_f64(f64::from(wav.duration()) / f64::from(wav.spec().sample_rate))
+    };
+
+    let events = Arc::new(Mutex::new(Vec::new()));
+    let sink = Arc::clone(&events);
+    let source: Box<dyn AudioSource> = Box::new(WavFileSource::new(recording).in_real_time());
+    let transcription = LiveTranscription::start(
+        vec![(AudioOrigin::SystemAudio, source)],
+        || Box::new(EnergySpeechDetector::default()),
+        Box::new(WhisperTranscriber::load(&whisper_model).unwrap()),
+        TranscriptionOptions {
+            skip_microphone_echo: true,
+            interim_every: Some(Duration::from_secs(1)),
+            report_lag: true,
+        },
+        move |event| sink.lock().unwrap().push(event),
+    )
+    .unwrap();
+
+    // 녹음이 다 재생될 때까지 기다린 뒤 끝낸다.
+    std::thread::sleep(length + Duration::from_secs(1));
+    transcription.finish();
+
+    let events = events.lock().unwrap().clone();
+    let heard: Vec<&str> = events
+        .iter()
+        .filter_map(|event| match event {
+            TranscriptionEvent::Heard(utterance) => Some(utterance.text.as_str()),
+            _ => None,
+        })
+        .collect();
+    println!("── 받아쓴 절 ({length:?} 분량) ──\n{}", heard.join("\n"));
+
+    assert!(!heard.is_empty(), "받아쓴 말이 있어야 한다");
+    assert!(
+        !events.contains(&TranscriptionEvent::FallingBehind),
+        "받아쓰기가 소리를 따라가지 못했다"
+    );
+}
+
 /// 짧은 말이 이어질 때, 번역 모델이 앞 줄의 번역을 베끼지 않고 줄마다 새로 번역하는지 본다.
 /// (실제로 겪은 문제: 모든 번역이 첫 줄의 번역으로 시작하고, 뒤로 갈수록 직전 번역을 되풀이했다.)
 #[test]

@@ -871,6 +871,54 @@ mod tests {
         );
     }
 
+    /// 첫 받아쓰기에서만 한참 멈추는 받아쓰기. PC에 비해 무거운 모델을 흉내 낸다.
+    struct StallsOnce {
+        stall: Option<Duration>,
+    }
+
+    impl Transcriber for StallsOnce {
+        fn transcribe(&mut self, _samples: &[f32]) -> Result<Transcription, TranscribeError> {
+            if let Some(stall) = self.stall.take() {
+                thread::sleep(stall);
+            }
+            Ok(Transcription {
+                text: "Hello.".into(),
+                language: Language::English,
+            })
+        }
+    }
+
+    #[test]
+    fn sound_left_waiting_behind_a_slow_transcription_is_reported_as_falling_behind() {
+        // 첫 발화를 받아쓰는 3초 남짓 동안, 뒤따라온 10초 분량의 소리가 처리되지 못하고 기다린다.
+        let audio = source(vec![speech(1.0), silence(1.5), silence(10.0)]);
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&events);
+
+        LiveTranscription::start(
+            vec![(AudioOrigin::SystemAudio, audio)],
+            || Box::new(LoudIsSpeech),
+            Box::new(StallsOnce {
+                stall: Some(Duration::from_millis(3100)),
+            }),
+            TranscriptionOptions {
+                report_lag: true,
+                ..KEEP_EVERYTHING
+            },
+            move |event| sink.lock().unwrap().push(event),
+        )
+        .unwrap()
+        .finish();
+
+        assert_eq!(
+            *events.lock().unwrap(),
+            [
+                heard(1, AudioOrigin::SystemAudio, "Hello.", 0),
+                TranscriptionEvent::FallingBehind,
+            ]
+        );
+    }
+
     #[test]
     fn sound_handled_right_away_is_never_reported_as_falling_behind() {
         let audio = source(vec![speech(1.0), silence(1.5), speech(1.0), silence(1.5)]);

@@ -15,11 +15,13 @@ import { ClaudeApiKeyField } from "./ClaudeApiKeyField";
 import { InputCheck } from "./InputCheck";
 import { SettingsForm } from "./SettingsForm";
 import { useInputCheck } from "./useInputCheck";
+import { useWhisperModels } from "./useWhisperModels";
 
 export function SettingsWindow() {
   const settings = useSettings();
   const inputCheck = useInputCheck();
   const claudeApiKey = useClaudeApiKey();
+  const whisperModelFiles = useWhisperModels();
   if (!settings) return null;
 
   return (
@@ -29,6 +31,7 @@ export function SettingsWindow() {
         onSave={saveSettings}
         onPickFolder={pickFolder}
         loadModels={listModels}
+        whisperModelFiles={whisperModelFiles}
       />
       <ClaudeApiKeyField
         hasKey={claudeApiKey.isStored}

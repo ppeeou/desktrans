@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import type { LlmProvider, Settings } from "../lib/settings";
 import { SettingsForm } from "./SettingsForm";
+import type { WhisperModelFiles } from "./WhisperModelField";
 
 const savedSettings: Settings = {
   audio: {
@@ -11,11 +12,41 @@ const savedSettings: Settings = {
     skipMicrophoneEcho: true,
   },
   whisperModel: "small",
+  whisperDownloadUrl: "",
   translation: { provider: "claude", model: "claude-opus-5-5" },
   summary: { provider: "claude", model: "claude-opus-5-5" },
+  claudeBaseUrl: "",
   ollamaUrl: "http://localhost:11434",
   outputDir: null,
   overlay: { fontSizePx: 24, backgroundOpacity: 0.6 },
+};
+
+/** small만 받아 둔 상태. 파일을 바꾸는 동작은 아무 일도 하지 않는다. */
+const whisperModelFiles: WhisperModelFiles = {
+  library: {
+    models: [
+      { model: "base", downloadBytes: 148_000_000, installedBytes: null },
+      {
+        model: "small",
+        downloadBytes: 488_000_000,
+        installedBytes: 488_000_000,
+      },
+      {
+        model: "large-v3-turbo",
+        downloadBytes: 574_000_000,
+        installedBytes: null,
+      },
+    ],
+    inUse: null,
+    downloading: null,
+  },
+  downloads: {},
+  importing: null,
+  error: null,
+  download: () => {},
+  remove: () => {},
+  importFile: () => {},
+  openFolder: () => {},
 };
 
 /** 서비스마다 모델이 두 개씩 있는 가짜 목록. */
@@ -43,6 +74,7 @@ function renderForm(
       onSave={onSave}
       onPickFolder={onPickFolder}
       loadModels={handlers.loadModels ?? twoModelsEach}
+      whisperModelFiles={whisperModelFiles}
     />,
   );
   return { onSave, onPickFolder };
@@ -166,6 +198,63 @@ describe("SettingsForm", () => {
       "저장했습니다.",
     );
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("음성 인식 모델을 고르면 바로 저장한다", async () => {
+    const { onSave } = renderForm();
+
+    await userEvent.click(screen.getByRole("radio", { name: /^base/ }));
+
+    expect(lastSaved(onSave).whisperModel).toBe("base");
+  });
+
+  it("Claude API 주소를 비워 두면 직접 연결한다고 알려준다", () => {
+    renderForm();
+
+    const address = screen.getByLabelText("Claude API 주소");
+    expect(address).toHaveValue("");
+    expect(address).toHaveAttribute(
+      "placeholder",
+      "비워 두면 https://api.anthropic.com 에 직접 연결합니다",
+    );
+  });
+
+  it("게이트웨이 주소를 넣으면 경로까지 그대로 저장한다", async () => {
+    const { onSave } = renderForm();
+
+    await userEvent.click(screen.getByLabelText("Claude API 주소"));
+    await userEvent.paste("https://llm-gateway.example.com/claude-code/v2");
+
+    expect(lastSaved(onSave).claudeBaseUrl).toBe(
+      "https://llm-gateway.example.com/claude-code/v2",
+    );
+  });
+
+  it("주소가 올바르지 않아 저장되지 않으면 그 이유를 보여준다", async () => {
+    renderForm({
+      onSave: () =>
+        Promise.reject(
+          "Claude API 주소를 쓸 수 없습니다. https://로 시작하는 전체 주소를 입력해 주세요.",
+        ),
+    });
+
+    await userEvent.click(screen.getByLabelText("Claude API 주소"));
+    await userEvent.paste("llm-gateway.example.com");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "저장하지 못했습니다: Claude API 주소를 쓸 수 없습니다.",
+    );
+  });
+
+  it("모델을 내려받는 주소를 바꾸면 저장한다", async () => {
+    const { onSave } = renderForm();
+
+    await userEvent.click(screen.getByLabelText("모델을 내려받는 주소"));
+    await userEvent.paste("https://mirror.example.com/whisper");
+
+    expect(lastSaved(onSave).whisperDownloadUrl).toBe(
+      "https://mirror.example.com/whisper",
+    );
   });
 
   it("저장 폴더를 정하지 않았으면 기본 위치를 알려준다", () => {

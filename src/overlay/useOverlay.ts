@@ -5,6 +5,7 @@ import {
   onListeningFailed,
   onListeningStatus,
   onTranscriptionFailed,
+  onTranscriptionPace,
   onTranslation,
   onTranslationFailed,
   onUtterance,
@@ -46,6 +47,9 @@ export function useOverlay(): OverlayState & { toggle: () => void } {
       ),
       onTranscriptionFailed((message) =>
         dispatch({ type: "failed", about: "listening", message }),
+      ),
+      onTranscriptionPace((isBehind) =>
+        dispatch({ type: "paceChanged", isBehind }),
       ),
       onTranslation(({ utteranceId, text }) =>
         dispatch({ type: "translationUpdated", utteranceId, text }),

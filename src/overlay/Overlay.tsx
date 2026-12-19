@@ -15,6 +15,8 @@ interface OverlayProps {
   interim: Partial<Record<AudioOrigin, string>>;
   /** 사용자에게 보여줄 문제. 없으면 `null`. */
   problem: Problem | null;
+  /** 받아쓰기가 소리를 따라가지 못해 자막이 늦어지고 있는지. */
+  isFallingBehind: boolean;
   appearance: OverlaySettings;
   /** 켜기/끄기 버튼을 누르면 호출된다. */
   onToggle: () => void;
@@ -27,6 +29,7 @@ export function Overlay({
   captions,
   interim,
   problem,
+  isFallingBehind,
   appearance,
   onToggle,
   onDragStart,
@@ -68,6 +71,12 @@ export function Overlay({
       ))}
       {(hasNothingToShow || isFinishing) && (
         <p className="overlay__notice">{noticeFor(status)}</p>
+      )}
+      {isFallingBehind && (
+        <p className="overlay__warning" role="status">
+          음성 인식이 말을 따라가지 못해 자막이 늦어지고 있습니다. 설정에서 더
+          가벼운 음성 인식 모델을 골라 보세요.
+        </p>
       )}
       {problem !== null && (
         <p className="overlay__error" role="alert">

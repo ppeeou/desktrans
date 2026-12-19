@@ -5,6 +5,13 @@
 
 export type WhisperModel = "base" | "small" | "large-v3-turbo";
 
+/** 고를 수 있는 모든 음성 인식 모델. 가벼운 것부터. */
+export const WHISPER_MODELS: WhisperModel[] = [
+  "base",
+  "small",
+  "large-v3-turbo",
+];
+
 export interface AudioSettings {
   /** PC에서 나오는 소리(회의 상대방, 영상). */
   captureSystemAudio: boolean;
@@ -36,10 +43,14 @@ export interface LlmChoice {
 export interface Settings {
   audio: AudioSettings;
   whisperModel: WhisperModel;
+  /** 음성 인식 모델을 내려받을 곳. 비어 있으면 기본 배포처(Hugging Face)에서 받는다. */
+  whisperDownloadUrl: string;
   /** 영어 발화를 한국어로 옮길 모델. */
   translation: LlmChoice;
   /** 회의가 끝난 뒤 요약을 쓸 모델. */
   summary: LlmChoice;
+  /** Claude API 주소. 비어 있으면 Anthropic에 직접 연결한다. */
+  claudeBaseUrl: string;
   /** Ollama 서버 주소. */
   ollamaUrl: string;
   /** 회의 폴더가 만들어질 위치. `null`이면 `문서/desktrans`. */

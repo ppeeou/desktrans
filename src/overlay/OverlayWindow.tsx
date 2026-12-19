@@ -16,6 +16,7 @@ export function OverlayWindow() {
       captions={overlay.captions}
       interim={overlay.interim}
       problem={overlay.problem}
+      isFallingBehind={overlay.isFallingBehind}
       appearance={settings.overlay}
       onToggle={overlay.toggle}
       onDragStart={() => void startDraggingWindow()}

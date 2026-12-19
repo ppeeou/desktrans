@@ -32,6 +32,8 @@ export interface OverlayState {
   /** 소스별로, 말하는 중이라 아직 바뀔 수 있는 글. 확정되면 `captions`로 옮겨 간다. */
   interim: Partial<Record<AudioOrigin, string>>;
   problem: Problem | null;
+  /** 받아쓰기가 소리를 따라가지 못해 자막이 늦어지고 있는지. */
+  isFallingBehind: boolean;
 }
 
 export type OverlayEvent =
@@ -43,6 +45,8 @@ export type OverlayEvent =
   | { type: "interimUpdated"; origin: AudioOrigin; text: string }
   /** `text`는 그 발화의 번역 중 지금까지 나온 전체다. */
   | { type: "translationUpdated"; utteranceId: number; text: string }
+  /** 받아쓰기가 뒤처지기 시작했거나(`true`) 다시 따라잡았다(`false`). */
+  | { type: "paceChanged"; isBehind: boolean }
   | { type: "failed"; about: Problem["about"]; message: string };
 
 export const initialOverlayState: OverlayState = {
@@ -50,6 +54,7 @@ export const initialOverlayState: OverlayState = {
   captions: [],
   interim: {},
   problem: null,
+  isFallingBehind: false,
 };
 
 export function overlayReducer(
@@ -66,8 +71,9 @@ export function overlayReducer(
         // 새로 켜면 지난 회의의 자막과 문제를 지운다.
         captions: isStartingFresh ? [] : state.captions,
         problem: isStartingFresh ? null : state.problem,
-        // 듣고 있지 않으면 바뀔 글도 없다.
+        // 듣고 있지 않으면 바뀔 글도 없고, 뒤처질 받아쓰기도 없다.
         interim: isListening ? state.interim : {},
+        isFallingBehind: isListening ? state.isFallingBehind : false,
       };
     }
     case "utteranceHeard": {
@@ -109,6 +115,8 @@ export function overlayReducer(
         ),
         problem: without(state.problem, "translation"),
       };
+    case "paceChanged":
+      return { ...state, isFallingBehind: event.isBehind };
     case "failed":
       return {
         ...state,

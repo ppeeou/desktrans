@@ -1,7 +1,7 @@
 [package]
 name = "desktrans"
 # 앱 버전은 여기 한 곳에서만 관리한다 (tauri.conf.json에는 적지 않는다).
-version = "0.1.0"
+version = "0.2.0"
 description = "실시간 회의 번역기"
 edition.workspace = true
 license = "MIT"

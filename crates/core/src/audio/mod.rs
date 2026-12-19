@@ -36,3 +36,15 @@ pub struct AudioChunk {
     /// (스테레오라면 왼쪽, 오른쪽, 왼쪽, 오른쪽, ...).
     pub samples: Vec<f32>,
 }
+
+impl AudioChunk {
+    /// 이 조각에 담긴 소리의 길이.
+    pub fn duration(&self) -> std::time::Duration {
+        let samples_per_second =
+            f64::from(self.format.sample_rate) * f64::from(self.format.channels);
+        if samples_per_second == 0.0 {
+            return std::time::Duration::ZERO;
+        }
+        std::time::Duration::from_secs_f64(self.samples.len() as f64 / samples_per_second)
+    }
+}

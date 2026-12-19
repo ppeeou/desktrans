@@ -30,10 +30,10 @@ use crate::adapters;
 use crate::adapters::store_fs::FsMeetingStore;
 use crate::adapters::system_clock::SystemClock;
 use crate::adapters::whisper::WhisperTranscriber;
-use crate::adapters::whisper_model::{self, MODEL_BASE_URL};
 use crate::app_state::AppState;
 use crate::launch_options::LaunchOptions;
 use crate::listening_switch::ListeningSwitch;
+use crate::whisper_models::{self, WhisperModels};
 use crate::{tray, windows};
 
 /// 화면에 보내는 이벤트 이름. 프런트엔드의 `lib/ipc.ts`와 맞춘다.
@@ -42,6 +42,7 @@ const UTTERANCE_EVENT: &str = "utterance";
 const INTERIM_EVENT: &str = "interim";
 const UTTERANCES_MERGED_EVENT: &str = "utterances-merged";
 const TRANSCRIPTION_FAILED_EVENT: &str = "transcription-failed";
+const TRANSCRIPTION_PACE_EVENT: &str = "transcription-pace";
 const TRANSLATION_EVENT: &str = "translation";
 const TRANSLATION_FAILED_EVENT: &str = "translation-failed";
 const MEETING_FINISHED_EVENT: &str = "meeting-finished";
@@ -230,21 +231,31 @@ async fn prepare_and_start(app: &AppHandle) -> Result<OngoingMeeting, String> {
     let settings = app.state::<AppState>().settings();
     let output_root = output_root(app, &settings)?;
 
-    let model_path = model_folder(app)?.join(settings.whisper_model.file_name());
-    if !model_path.exists() {
-        let url = format!("{MODEL_BASE_URL}/{}", settings.whisper_model.file_name());
-        whisper_model::download(&url, &model_path, |progress| {
-            announce(
-                app,
-                ListeningStatus::DownloadingModel {
-                    downloaded_bytes: progress.downloaded_bytes,
-                    total_bytes: progress.total_bytes,
-                },
-            );
-        })
-        .await
-        .map_err(|error| error.to_string())?;
+    let model = settings.whisper_model;
+    if !app.state::<WhisperModels>().is_installed(model) {
+        // 설정 창에서 이미 받고 있는 중이라면 진행률 없이 기다리게 된다.
+        // 그동안에도 무엇을 기다리는지는 보이게 한다.
+        announce(
+            app,
+            ListeningStatus::DownloadingModel {
+                downloaded_bytes: 0,
+                total_bytes: None,
+            },
+        );
     }
+    let model_path = whisper_models::prepare(app, model, |progress| {
+        announce(
+            app,
+            ListeningStatus::DownloadingModel {
+                downloaded_bytes: progress.downloaded_bytes,
+                total_bytes: progress.total_bytes,
+            },
+        );
+    })
+    .await?;
+    // 여기서부터 번역이 꺼질 때까지 이 모델 파일을 지우지 못하게 한다.
+    app.state::<WhisperModels>().started_using(model);
+    whisper_models::announce_change(app);
 
     announce(app, ListeningStatus::LoadingModel);
     // 모델 읽기는 몇 초 걸리므로 화면이 멈추지 않도록 별도 스레드에서 한다.
@@ -264,8 +275,9 @@ async fn prepare_and_start(app: &AppHandle) -> Result<OngoingMeeting, String> {
         transcription_options: TranscriptionOptions {
             skip_microphone_echo: settings.audio.skip_microphone_echo,
             interim_every: Some(INTERIM_TRANSCRIPT_EVERY),
+            report_lag: true,
         },
-        translator: adapters::llm_for(&settings.translation, &settings.ollama_url),
+        translator: adapters::llm_for(&settings.translation, &settings),
         store: Arc::new(FsMeetingStore::new(output_root.clone())),
         clock: Arc::new(SystemClock),
     };
@@ -283,7 +295,7 @@ async fn finish(app: &AppHandle, meeting: OngoingMeeting) {
 
     // 남은 소리를 받아쓰고 요약을 쓰는 데 시간이 걸리므로 화면이 멈추지 않게 별도 스레드에서 한다.
     let outcome = tauri::async_runtime::spawn_blocking(move || {
-        let summarizer = adapters::llm_for(&settings.summary, &settings.ollama_url);
+        let summarizer = adapters::llm_for(&settings.summary, &settings);
         let summary_options = SummaryOptions {
             max_section_chars: (settings.summary.provider == LlmProvider::Ollama)
                 .then_some(LOCAL_MODEL_SECTION_CHARS),
@@ -318,16 +330,13 @@ async fn finish(app: &AppHandle, meeting: OngoingMeeting) {
     }
 }
 
-fn model_folder(app: &AppHandle) -> Result<PathBuf, String> {
-    let app_data = app
-        .path()
-        .app_data_dir()
-        .map_err(|error| error.to_string())?;
-    Ok(app_data.join("models"))
-}
-
 /// 상태가 바뀌었음을 기억하고, 트레이 아이콘과 모든 창에 알린다.
 fn announce(app: &AppHandle, status: ListeningStatus) {
+    if status == ListeningStatus::Off {
+        // 켜다가 실패했든 끝까지 마쳤든, 꺼지면 모델은 더 쓰이지 않는다.
+        app.state::<WhisperModels>().stopped_using();
+        whisper_models::announce_change(app);
+    }
     *lock(&app.state::<Remembered>().status) = status.clone();
     tray::reflect(app, &status);
     // 받을 창이 없으면 보낼 곳이 없을 뿐이다. 상태는 위에서 기억해 두었다.
@@ -378,6 +387,14 @@ struct TranscriptionFailure {
     message: String,
 }
 
+/// 받아쓰기가 소리를 따라가고 있는지.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TranscriptionPace {
+    /// 받아쓰기가 느려 자막이 늦어지고 있으면 `true`.
+    is_behind: bool,
+}
+
 /// 발화 하나의 번역. 만들어지는 동안 여러 번 보내고, 마지막에 `is_final`을 켜서 보낸다.
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -421,6 +438,14 @@ fn show(app: &AppHandle, event: InterpreterEvent) {
                 origin,
                 message: error.to_string(),
             },
+        ),
+        InterpreterEvent::Transcription(TranscriptionEvent::FallingBehind) => app.emit(
+            TRANSCRIPTION_PACE_EVENT,
+            TranscriptionPace { is_behind: true },
+        ),
+        InterpreterEvent::Transcription(TranscriptionEvent::CaughtUp) => app.emit(
+            TRANSCRIPTION_PACE_EVENT,
+            TranscriptionPace { is_behind: false },
         ),
         InterpreterEvent::Translation(TranslationEvent::Progress {
             utterance_id,

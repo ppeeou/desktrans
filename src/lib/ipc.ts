@@ -8,7 +8,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { listen } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { open } from "@tauri-apps/plugin-dialog";
-import type { LlmProvider, Settings } from "./settings";
+import type { LlmProvider, Settings, WhisperModel } from "./settings";
 
 /** 구독을 끝낼 때 호출하는 함수. */
 export type Unsubscribe = () => void;
@@ -169,6 +169,18 @@ export async function onTranscriptionFailed(
   );
 }
 
+/**
+ * 받아쓰기가 소리를 따라가지 못하기 시작했거나(`true`) 다시 따라잡았을 때(`false`) 불린다.
+ * 음성 인식 모델이 PC에 비해 무거우면 자막이 말보다 점점 늦어진다.
+ */
+export async function onTranscriptionPace(
+  handler: (isBehind: boolean) => void,
+): Promise<Unsubscribe> {
+  return listen<{ isBehind: boolean }>("transcription-pace", (event) =>
+    handler(event.payload.isBehind),
+  );
+}
+
 /** 발화 하나의 번역. 만들어지는 동안 여러 번 오고, 올 때마다 그때까지의 번역 전체가 담겨 있다. */
 export interface Translation {
   utteranceId: number;
@@ -213,6 +225,80 @@ export function setClaudeApiKey(key: string): Promise<void> {
   return invoke("set_claude_api_key", { key });
 }
 
+/** 음성 인식 모델 하나의 상태. */
+export interface WhisperModelFile {
+  model: WhisperModel;
+  /** 내려받을 파일의 크기(바이트). */
+  downloadBytes: number;
+  /** 이 PC에 있는 파일의 크기. 아직 받지 않았으면 `null`. */
+  installedBytes: number | null;
+}
+
+/** 모든 음성 인식 모델의 상태. Rust의 `whisper_models::Library`와 같다. */
+export interface WhisperModelLibrary {
+  models: WhisperModelFile[];
+  /**
+   * 지금 번역에 쓰이고 있는 모델. 번역이 꺼져 있으면 `null`.
+   * 설정에서 고른 모델과 다를 수 있다. 고른 모델은 번역을 껐다 켠 뒤부터 쓰인다.
+   */
+  inUse: WhisperModel | null;
+  /** 지금 내려받고 있는 모델. 없으면 `null`. */
+  downloading: WhisperModel | null;
+}
+
+export function listWhisperModels(): Promise<WhisperModelLibrary> {
+  return invoke<WhisperModelLibrary>("list_whisper_models");
+}
+
+/**
+ * 모델을 미리 내려받는다. 다 받으면 끝난다. 진행 상황은 `onWhisperModelDownload`로 온다.
+ * 받지 못하면 사용자에게 보여줄 한국어 메시지(문자열)로 실패한다.
+ */
+export function downloadWhisperModel(model: WhisperModel): Promise<void> {
+  return invoke("download_whisper_model", { model });
+}
+
+/** 받아 둔 모델 파일을 지운다. 번역에 쓰는 중이면 실패한다. */
+export function deleteWhisperModel(model: WhisperModel): Promise<void> {
+  return invoke("delete_whisper_model", { model });
+}
+
+/** 따로 구한 모델 파일(`path`)을 `model`로 쓸 수 있게 가져온다. */
+export function importWhisperModel(
+  model: WhisperModel,
+  path: string,
+): Promise<void> {
+  return invoke("import_whisper_model", { model, path });
+}
+
+/** 모델 파일들이 있는 폴더를 파일 탐색기에서 연다. */
+export function openWhisperModelFolder(): Promise<void> {
+  return invoke("open_whisper_model_folder");
+}
+
+/** 모델을 내려받는 동안의 진행 상황. */
+export interface WhisperModelDownload {
+  model: WhisperModel;
+  downloadedBytes: number;
+  /** 전체 크기. 서버가 알려주지 않으면 `null`. */
+  totalBytes: number | null;
+}
+
+export async function onWhisperModelDownload(
+  handler: (download: WhisperModelDownload) => void,
+): Promise<Unsubscribe> {
+  return listen<WhisperModelDownload>("whisper-model-download", (event) =>
+    handler(event.payload),
+  );
+}
+
+/** 모델 파일이나 쓰이는 모델이 달라졌을 때 불린다. `listWhisperModels`로 다시 물어보면 된다. */
+export async function onWhisperModelsChanged(
+  handler: () => void,
+): Promise<Unsubscribe> {
+  return listen("whisper-models-changed", handler);
+}
+
 /** 끝난 회의의 결과. Rust의 `FinishedMeeting`과 같다. */
 export type FinishedMeeting =
   /** 받아쓴 말이 없어서 아무것도 남기지 않았다. */
@@ -250,6 +336,14 @@ export function openLastMeetingFolder(): Promise<void> {
 /** 폴더 선택 창을 띄운다. 사용자가 취소하면 `null`. */
 export function pickFolder(): Promise<string | null> {
   return open({ directory: true });
+}
+
+/** 모델 파일을 고르는 창을 띄운다. 사용자가 취소하면 `null`. */
+export function pickWhisperModelFile(): Promise<string | null> {
+  return open({
+    multiple: false,
+    filters: [{ name: "Whisper 모델", extensions: ["bin"] }],
+  });
 }
 
 /** 이 화면이 떠 있는 창의 이름. `tauri.conf.json`의 `label`과 같다. */
